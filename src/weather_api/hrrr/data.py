@@ -1,0 +1,118 @@
+import os
+import xarray as xr
+import s3fs
+from pathlib import Path
+from datetime import datetime
+import geopandas as gpd
+from dotenv import load_dotenv
+import logging
+
+from weather_api.hrrr.schema import HRRRVar, CONUSState
+
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+
+def conus_hrrr_zarr_var(
+    var: HRRRVar, timestamp: datetime,
+    s3_root: str = "s3://hrrrzarr/sfc/", fs: s3fs.S3FileSystem | None = None,
+    write_to_disk: bool = True, clobber: bool = False
+) -> xr.Dataset:
+    """
+    Fetch given HRRR variable analysis data for whole CONUS from Zarr store on S3.
+    :param var: varname str
+    :param timestamp: datetime (assume UTC)
+    :param level: str (surface, 2m, etc.)
+    """
+    date = timestamp.strftime("%Y%m%d")
+    year = timestamp.strftime("%Y")
+    month = timestamp.strftime("%m")
+    day = timestamp.strftime("%d")
+    hour = timestamp.strftime("%H")
+
+    hrrr_data_dir = Path(os.environ.get("LOCAL_HRRRZARR_CACHE_PATH", "./")).resolve()
+    output_dir = hrrr_data_dir / Path(f"{var}/{year}/{month}/{day}")
+    filename = f"HRRR_{var}_{date}_{hour}z_anl.nc"
+    filepath = output_dir / filename
+    if filepath.exists() and not clobber:
+        return xr.open_dataset(filepath, decode_coords="all")
+    
+    if not fs:
+        fs = s3fs.S3FileSystem(anon=True)
+    url1 = f'{s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # actual temp data
+    url2 = f'{s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # temp data coords
+    file1 = s3fs.S3Map(url1, s3=fs)
+    file2 = s3fs.S3Map(url2, s3=fs)
+    try:
+        ds = xr.open_mfdataset([file1, file2], engine='zarr', chunks={})
+    except FileNotFoundError as e:
+        raise FileNotFoundError(f"No Data found for HRRR variable={var.value}, at level={var.level}, at time={year}-{month}-{day}:{hour}Z") from e
+
+    ds[var] = ds[var].astype("float32")
+
+    if write_to_disk:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if filepath.exists():
+            filepath.unlink()
+        ds.to_netcdf(filepath)
+    
+    return ds
+
+
+def all_state_shapes(clobber: bool = False) -> gpd.GeoDataFrame:
+    """
+    Get all US state shapes from either a local shapefile or a URL.
+    If the shapefile already exists and clobber is False, it will return the existing shapes.
+    If the shapefile does not exist, it will download the shapes from the URL and save them to the specified path.
+    if the shapefile env url is not set, it use "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip".
+    :param clobber: bool, optional
+        If True, will overwrite the existing shapefile if it exists. Defaults to False.
+    :return: gpd.GeoDataFrame
+        A GeoDataFrame containing the shapes of all US states.
+    """
+    state_boundaries_url = os.environ.get("STATE_BOUNDARIES_URL", "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip")
+    shapefile_path = Path(os.environ.get("SHAPEFILE_PATH", "./shapefiles")).resolve()
+    state_boundaries_file_name = Path(state_boundaries_url.split("/")[-1]).with_suffix(".shp")
+    all_state_shapes_path = shapefile_path / state_boundaries_file_name.stem / state_boundaries_file_name
+    if all_state_shapes_path.exists() and not clobber:
+        all_states = gpd.read_file(all_state_shapes_path)
+    else:
+        all_states = gpd.read_file(state_boundaries_url)
+    try:
+        all_state_shapes_path.parent.mkdir(parents=True, exist_ok=True)
+        all_states.to_file(all_state_shapes_path)
+    except Exception as e:
+        logger.warning(f"Failed to save all US states shapefile to {all_state_shapes_path}: {e}")
+
+    return all_states
+
+
+def get_state_shape(state: CONUSState, path_only: bool = False, output_dir: Path | None = None) -> gpd.GeoDataFrame:
+    # get (official) land only shape files here.
+    # read existing state shape file from disk
+    if not output_dir:
+        output_dir = Path(os.environ.get("SHAPEFILE_PATH")) / f"{state.value}"
+    filename = f"cb_2018_us_state_{state.value}.shp"
+    filepath = output_dir / filename
+    if filepath.exists():
+        if path_only:
+            return filepath
+        return gpd.read_file(filepath)
+
+    # create shape file if it doesn't exist
+    us_states = all_state_shapes()
+    state_shape = us_states[us_states["STUSPS"] == state.value]
+    output_dir.mkdir(exist_ok=True, parents=True)
+    state_shape = state_shape.to_crs(epsg=4326)
+    try:
+        state_shape.to_file(filepath)
+    except Exception as e:
+        logger.warning(f"Failed to save state shape for {state.value} to {filepath}: {e}")
+        filepath = Path(f"./{state.value}") / filepath.name
+        filepath.parent.mkdir(parents=True, exist_ok=True)
+        state_shape.to_file(filepath)
+    
+    if path_only:
+        return filepath
+    return state_shape
