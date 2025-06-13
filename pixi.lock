@@ -9610,7 +9610,7 @@ packages:
 - pypi: .
   name: weather-api
   version: 0.1.0
-  sha256: 47aa375cc3babce525747764902ce96d9cdadc325f3531749a985b4b6f8985fa
+  sha256: 8e3998d64f8800efde154605619bae5886f669721cca338914fddb373fc81b44
   requires_dist:
   - nest-asyncio
   - pytest ; extra == 'test'

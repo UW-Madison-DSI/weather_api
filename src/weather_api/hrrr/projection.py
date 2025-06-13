@@ -43,19 +43,17 @@ def get_hrrr_proj_params(
         hrrr_proj_params_json_path = Path(os.environ.get("PROJECTION_PARAMETERS_PATH", "./")).resolve() / "HRRR_projparams.json"
     if not hrrr_proj_params_url:
         hrrr_proj_params_url = "https://hrrrzarr.s3.amazonaws.com/grid/projparams.json"
+
     if not hrrr_proj_params_json_path.exists() or clobber:   
-        hrrr_proj_params = pd.read_json(hrrr_proj_params_url,  orient='index')
+        hrrr_proj_params_df = pd.read_json(hrrr_proj_params_url,  orient='index')
         hrrr_proj_params_json_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            hrrr_proj_params.to_json(hrrr_proj_params_json_path)
+            hrrr_proj_params_df.to_json(hrrr_proj_params_json_path)
         except Exception as e:
-            logger.warning(f"Failed to save HRRR projection parameters to {hrrr_proj_params_json_path}: {e}")
-            hrrr_proj_params_json_path = Path("./") / hrrr_proj_params_json_path.name
-            hrrr_proj_params.to_json(hrrr_proj_params_json_path)
-            
+            logger.warning(f"Failed to save HRRR projection parameters to {hrrr_proj_params_json_path}: {e}")    
     else:
-        hrrr_proj_params = pd.read_json(hrrr_proj_params_json_path, orient='index')
-    return hrrr_proj_params
+        hrrr_proj_params_df = pd.read_json(hrrr_proj_params_json_path, orient='index').T
+    return hrrr_proj_params_df
 
 
 class HRRRProjection:
@@ -65,13 +63,13 @@ class HRRRProjection:
         :param hrrr_proj_params_url: str, optional
             URL to the HRRR projection parameters JSON file. If None, defaults to a predefined URL.
         """
-        self.hrrr_proj: pd.DataFrame = get_hrrr_proj_params(hrrr_proj_params_json_path=hrrr_proj_params_url)
-        self.lat_0 = self.hrrr_proj['lat_0'].astype("float32").squeeze()
-        self.lat_1 = self.hrrr_proj['lat_1'].astype("float32").squeeze()
-        self.lat_2 = self.hrrr_proj['lat_2'].astype("float32").squeeze()
-        self.lon_0 = self.hrrr_proj['lon_0'].astype("float32").squeeze()
-        self.a = self.hrrr_proj['a'].astype("float32").squeeze()
-        self.b = self.hrrr_proj['b'].astype("float32").squeeze()
+        self.hrrr_proj: pd.DataFrame = get_hrrr_proj_params(hrrr_proj_params_url=hrrr_proj_params_url)
+        self.lat_0 = self.hrrr_proj.loc['lat_0'].astype("float32").squeeze()
+        self.lat_1 = self.hrrr_proj.loc['lat_1'].astype("float32").squeeze()
+        self.lat_2 = self.hrrr_proj.loc['lat_2'].astype("float32").squeeze()
+        self.lon_0 = self.hrrr_proj.loc['lon_0'].astype("float32").squeeze()
+        self.a = self.hrrr_proj.loc['a'].astype("float32").squeeze()
+        self.b = self.hrrr_proj.loc['b'].astype("float32").squeeze()
     
     def proj4_lcc(self) -> str:
         return (

@@ -1,12 +1,23 @@
 import pytest
+import cartopy.crs as ccrs
 from weather_api.hrrr.projection import Projector
 from weather_api.hrrr.schema import Point, BoundingBox
 
 
 @pytest.mark.parametrize(
     "shape", [
-        Point(38.0, -104.0), 
-        BoundingBox(Point(38.0, -104.0), Point(39.0, -103.0))
+        Point(
+            43.0731, -89.4012,
+        ),
+        Point(
+            38.0, -104.0, 
+            crs=ccrs.PlateCarree().proj4_init
+        ),
+        BoundingBox(
+            Point(38.0, -104.0), 
+            Point(39.0, -103.0), 
+            crs=ccrs.PlateCarree().proj4_init
+        ),
     ]
 )
 def test_projector_operations_reversible_for_points_and_bboxes(shape: Point | BoundingBox):

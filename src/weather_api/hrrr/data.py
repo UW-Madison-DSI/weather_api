@@ -88,14 +88,31 @@ def all_state_shapes(clobber: bool = False) -> gpd.GeoDataFrame:
     return all_states
 
 
-def get_state_shape(state: CONUSState, path_only: bool = False, output_dir: Path | None = None) -> gpd.GeoDataFrame:
-    # get (official) land only shape files here.
-    # read existing state shape file from disk
+def get_state_shape(
+    state: CONUSState, 
+    path_only: bool = False, 
+    output_dir: Path | None = None,
+    clobber: bool = False,
+) -> gpd.GeoDataFrame:
+    """
+    Get the shape of a specific US state from either a local shapefile or a URL.
+    If the shapefile already exists and clobber is False, it will return the existing shape.
+    If the shapefile does not exist, it will download the shapes from the URL and save them to the specified path.
+    :param state: CONUSState
+    :param path_only: bool, optional
+        If True, will return the path to the shapefile instead of the GeoDataFrame. Defaults to False.
+    :param output_dir: Path, optional
+        The directory to save the shapefile. If None, will use the SHAPEFILE_PATH environment variable.
+    :param clobber: bool, optional
+        If True, will overwrite the existing shapefile if it exists. Defaults to False.
+    :return: gpd.GeoDataFrame or Path
+        A GeoDataFrame containing the shape of the specified state, or the path to the shapefile if path_only is True.
+    """
     if not output_dir:
         output_dir = Path(os.environ.get("SHAPEFILE_PATH")) / f"{state.value}"
     filename = f"cb_2018_us_state_{state.value}.shp"
     filepath = output_dir / filename
-    if filepath.exists():
+    if filepath.exists() and not clobber:
         if path_only:
             return filepath
         return gpd.read_file(filepath)
@@ -103,15 +120,12 @@ def get_state_shape(state: CONUSState, path_only: bool = False, output_dir: Path
     # create shape file if it doesn't exist
     us_states = all_state_shapes()
     state_shape = us_states[us_states["STUSPS"] == state.value]
-    output_dir.mkdir(exist_ok=True, parents=True)
+    filepath.parent.mkdir(exist_ok=True, parents=True)
     state_shape = state_shape.to_crs(epsg=4326)
     try:
         state_shape.to_file(filepath)
     except Exception as e:
         logger.warning(f"Failed to save state shape for {state.value} to {filepath}: {e}")
-        filepath = Path(f"./{state.value}") / filepath.name
-        filepath.parent.mkdir(parents=True, exist_ok=True)
-        state_shape.to_file(filepath)
     
     if path_only:
         return filepath

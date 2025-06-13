@@ -1,6 +1,7 @@
 # data
 *.csv
 *.parquet
+weather_api_data/
 
 # pixi environments
 .pixi

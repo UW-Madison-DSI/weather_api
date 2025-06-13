@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing_extensions import Literal
+from typing import Literal
 
 
 class CONUSState(StrEnum):
@@ -67,6 +67,9 @@ VALID_HRRR_LEVELS = {
 }
 
 
+type HRRRLevel = Literal["surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"]
+
+
 class HRRRVar(StrEnum):
     TMP = "TMP"
     PRES = "PRES"
@@ -78,7 +81,7 @@ class HRRRVar(StrEnum):
     SOILW = "SOILW"
 
     @property
-    def level(self) -> Literal["surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"]:
+    def level(self) -> HRRRLevel:
         """
         Get the level of the variable.
         :return: level of the variable
@@ -96,6 +99,13 @@ class Latitude:
 
     def __repr__(self):
         return f"Latitude(value={self.value}, crs='{self.crs}')"
+    
+    def __eq__(self, other):
+        if not isinstance(other, Latitude):
+            return False
+        if self.value == other.value:
+            return True
+        return False
     
     @property
     def crs(self) -> str | None:
@@ -120,6 +130,14 @@ class Longitude:
 
     def __repr__(self):
         return f"Longitude(value={self.value}, crs='{self.crs}')"
+    
+    def __eq__(self, other):
+        if not isinstance(other, Longitude):
+            return False
+        if self.value == other.value:
+            return True
+        return False
+
     
     @property
     def crs(self) -> str | None:
@@ -150,7 +168,7 @@ class Point:
         if len(coords) != 2:
             raise ValueError("coords must be a tuple of two floats (latitude, longitude).")
         
-        return cls(Latitude(coords[0]), Longitude(coords[1]), crs=crs)
+        return cls(lat=coords[0], lon=coords[1], crs=crs)
     
     def __repr__(self):
         return f"Point(lat={self.lat}, lon={self.lon}, crs='{self.crs}')"
@@ -175,7 +193,7 @@ class Point:
     def with_precision(self, precision: int) -> Point:
         lat = self.lat.with_precision(precision)
         lon = self.lon.with_precision(precision)
-        return Point(Latitude(lat), Longitude(lon), crs=self.crs)
+        return Point(lat=lat, lon=lon, crs=self.crs)
     
     def xr_sel(self, coord_names: tuple[str, str] | None = None) -> dict[str, float]:
         if not coord_names:
@@ -222,12 +240,12 @@ class BoundingBox:
             pad_lat = pad_lon = pad
         
         bl = Point(
-            lat=Latitude(point.lat.value - pad_lat), 
-            lon=Longitude(point.lon.value - pad_lon)
+            lat=point.lat.value - pad_lat, 
+            lon=point.lon.value - pad_lon
         )
         tr = Point(
-            lat=Latitude(point.lat.value + pad_lat), 
-            lon=Longitude(point.lon.value + pad_lon)
+            lat=point.lat.value + pad_lat, 
+            lon=point.lon.value + pad_lon
         )
         return cls(bottom_left=bl, top_right=tr, crs=crs)
     
@@ -239,12 +257,12 @@ class BoundingBox:
         :param crs: Coordinate reference system
         """
         bl = Point(
-            lat=Latitude(total_bounds[1]), 
-            lon=Longitude(total_bounds[0])
+            lat=total_bounds[1], 
+            lon=total_bounds[0]
         )
         tr = Point(
-            lat=Latitude(total_bounds[3]), 
-            lon=Longitude(total_bounds[2])
+            lat=total_bounds[3], 
+            lon=total_bounds[2]
         )
         return cls(bottom_left=bl, top_right=tr, crs=crs)
     
