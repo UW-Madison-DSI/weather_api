@@ -4,18 +4,18 @@ import xarray as xr
 from weather_api.hrrr.schema import HRRRVar
 
 
-def wind_speed(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | float:
+def wind_speed(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | np.ndarray | float:
     """Calculate wind speed (m/s) from u and v components."""
     return (u**2 + v**2)**0.5
 
 
-def wind_direction(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | float:
+def wind_direction(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | np.ndarray | float:
     """Calculate direction wind is coming FROM in degrees (0-360), from u and v components."""
 
-    array_inputs = False
+    data_array_inputs = False
     if isinstance(u, xr.DataArray) and isinstance(v, xr.DataArray):
         # Handle xarray DataArray inputs
-        array_inputs = True
+        data_array_inputs = True
         original_u = u.copy()
         u = u.values
         v = v.values
@@ -36,7 +36,7 @@ def wind_direction(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.nd
     # Handle case where u and v are both zero
     direction_degrees[(u == 0) & (v == 0)] = np.nan  # No wind direction if both components are zero
     
-    if array_inputs:
+    if data_array_inputs:
         # Convert back to xarray DataArray if inputs were xarray DataArrays
         direction_degrees = xr.DataArray(direction_degrees, coords=original_u.coords, dims=original_u.dims)
         direction_degrees.attrs = original_u.attrs.copy()
