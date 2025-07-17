@@ -4,12 +4,12 @@ import xarray as xr
 from weather_api.hrrr.schema import HRRRVar
 
 
-def wind_speed(u: xr.DataArray | float, v: xr.DataArray | float) -> xr.DataArray | float:
+def wind_speed(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | float:
     """Calculate wind speed (m/s) from u and v components."""
     return (u**2 + v**2)**0.5
 
 
-def wind_direction(u: xr.DataArray | float, v: xr.DataArray | float) -> xr.DataArray | float:
+def wind_direction(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | float:
     """Calculate direction wind is coming FROM in degrees (0-360), from u and v components."""
 
     array_inputs = False
@@ -32,11 +32,10 @@ def wind_direction(u: xr.DataArray | float, v: xr.DataArray | float) -> xr.DataA
     direction_degrees = np.zeros_like(unit_circle_360_degs, dtype=float)
     direction_degrees[first_quadrant] = 90 - unit_circle_360_degs[first_quadrant]
     direction_degrees[remaining_quadrants] = (450 - unit_circle_360_degs[remaining_quadrants]) % 360
+
+    # Handle case where u and v are both zero
+    direction_degrees[(u == 0) & (v == 0)] = np.nan  # No wind direction if both components are zero
     
-    # if 0 <= unit_circle_360_degs <= 90:
-    #     direction_degrees = 90 - unit_circle_360_degs
-    # else:
-    #     direction_degrees = (450 - unit_circle_360_degs) % 360
     if array_inputs:
         # Convert back to xarray DataArray if inputs were xarray DataArrays
         direction_degrees = xr.DataArray(direction_degrees, coords=original_u.coords, dims=original_u.dims)

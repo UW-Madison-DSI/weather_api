@@ -1,4 +1,6 @@
 import pytest
+import numpy as np
+
 from weather_api.hrrr.calculated import (
     wind_direction,
     wind_speed,
@@ -20,12 +22,22 @@ from weather_api.hrrr.calculated import (
         
         (10.0, 10.0, 225.0), # Diagonal scale invariant
         (-10.0, -10.0, 45.0), # Diagonal, negative scale invariant
-        # (0.0, 0.0, 270.0),     # No wind
     ]
 )
 def test_wind_direction(u, v, expected_direction):
     result = wind_direction(u=u, v=v)
     assert result == expected_direction, f"Expected {expected_direction}, got {result}"
+
+
+@pytest.mark.parametrize("u, v, expected_direction",
+    [
+        (0.0, 0.0, np.nan),     # No wind
+    ]
+)
+def test_wind_direction_nan(u, v, expected_direction):
+    result = wind_direction(u=u, v=v)
+    assert np.isnan(result), "Expected NaN for no wind condition"
+
 
 
 @pytest.mark.parametrize("u, v, expected_speed",

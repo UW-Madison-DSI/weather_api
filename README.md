@@ -1,5 +1,5 @@
 # Weather API
-API Wrapper for downloading met data based on lat/lon and datetime from [HRRRZarr](https://mesowest.utah.edu/html/hrrr/).
+API providing a latitude, longitude, and datetime interface to [HRRRZarr](https://mesowest.utah.edu/html/hrrr/) data. Provides support for derived/calculated variables such as WSPD (wind speed, m/s) and WDIR (wind direction, degrees).
 
 # Install
 ```bash
