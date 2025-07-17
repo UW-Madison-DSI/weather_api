@@ -2,7 +2,7 @@ import xarray as xr
 from datetime import datetime
 
 from weather_api.api.schema import Request
-from weather_api.hrrr.data import conus_hrrr_zarr_var
+from weather_api.hrrr.data import conus_var
 from weather_api.hrrr.schema import Point, BoundingBox, CONUSState
 from weather_api.hrrr.process import Subsetter
 
@@ -14,7 +14,7 @@ def get_data(request: Request, shape: Point | BoundingBox | CONUSState) -> xr.Da
     :param shape: Point, BoundingBox, or CONUSState object to subset.
     :return: Subsetted xarray DataArray.
     """
-    ds = conus_hrrr_zarr_var(
+    ds = conus_var(
         var=request.var, 
         timestamp=datetime(
             year=request.year, 

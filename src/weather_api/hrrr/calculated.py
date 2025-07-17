@@ -1,0 +1,89 @@
+import numpy as np
+import xarray as xr
+
+from weather_api.hrrr.schema import HRRRVar
+
+
+def wind_speed(u: xr.DataArray | float, v: xr.DataArray | float) -> xr.DataArray | float:
+    """Calculate wind speed (m/s) from u and v components."""
+    return (u**2 + v**2)**0.5
+
+
+def wind_direction(u: xr.DataArray | float, v: xr.DataArray | float) -> xr.DataArray | float:
+    """Calculate direction wind is coming FROM in degrees (0-360), from u and v components."""
+
+    array_inputs = False
+    if isinstance(u, xr.DataArray) and isinstance(v, xr.DataArray):
+        # Handle xarray DataArray inputs
+        array_inputs = True
+        original_u = u.copy()
+        u = u.values
+        v = v.values
+
+    unit_circle_rads = np.arctan2(v, u)
+    unit_circle_degs = unit_circle_rads * (180 / np.pi)  # ± 180
+    unit_circle_360_degs = (180 + unit_circle_degs) % 360  # flip direction, and convert to 0-360 range
+
+    # create boolean masks for quadrants   
+    first_quadrant = (0 <= unit_circle_360_degs) & (unit_circle_360_degs <= 90)
+    remaining_quadrants = (90 < unit_circle_360_degs) & (unit_circle_360_degs <= 360)
+    
+    # calculate direction based on quadrant
+    direction_degrees = np.zeros_like(unit_circle_360_degs, dtype=float)
+    direction_degrees[first_quadrant] = 90 - unit_circle_360_degs[first_quadrant]
+    direction_degrees[remaining_quadrants] = (450 - unit_circle_360_degs[remaining_quadrants]) % 360
+    
+    # if 0 <= unit_circle_360_degs <= 90:
+    #     direction_degrees = 90 - unit_circle_360_degs
+    # else:
+    #     direction_degrees = (450 - unit_circle_360_degs) % 360
+    if array_inputs:
+        # Convert back to xarray DataArray if inputs were xarray DataArrays
+        direction_degrees = xr.DataArray(direction_degrees, coords=original_u.coords, dims=original_u.dims)
+        direction_degrees.attrs = original_u.attrs.copy()
+        direction_degrees.attrs["units"] = "degrees"
+        direction_degrees.attrs["long_name"] = "Wind Direction"
+    return direction_degrees
+
+
+def wind_speed_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
+    """Calculate wind speed (m/s) from u and v components."""
+    wind_speed_da = wind_speed(u.UGRD, v.VGRD)
+    wind_speed_da.name = "WSPD"
+    wind_speed_da.attrs["units"] = "m/s"
+    wind_speed_da.attrs["long_name"] = "Wind Speed"
+    wind_speed_ds = xr.merge([u, wind_speed_da]).drop_vars(["UGRD"])
+    return wind_speed_ds
+
+
+def wind_direction_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
+    """Calculate wind direction (degrees) from u and v components."""
+    wind_direction_da = wind_direction(u.UGRD, v.VGRD)
+    wind_direction_da.name = "WDIR"
+    wind_direction_da.attrs["units"] = "degrees"
+    wind_direction_da.attrs["long_name"] = "Wind Direction"
+    wind_direction_ds = xr.merge([u, wind_direction_da]).drop_vars(["UGRD"])
+    return wind_direction_ds
+
+
+def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset]) -> xr.Dataset:
+    """
+    Calculate the variable from its dependent variables.
+    :param dependent_var_dses: list of xarray Datasets for dependent variables
+    :return: xarray Dataset with the calculated variable
+    """
+    if not var.calculated:
+        raise ValueError(f"{var.value} is not a calculated variable.")
+    
+    if var.value == "WSPD":
+        u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
+        v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
+        return wind_speed_from_ds(u=u, v=v)
+    
+    elif var.value == "WDIR":
+        u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
+        v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
+        return wind_direction_from_ds(u=u, v=v)
+    
+    else:
+        raise NotImplementedError(f"Calculation for {var.value} is not implemented.")

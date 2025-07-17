@@ -62,8 +62,13 @@ VALID_HRRR_LEVELS = {
     "RH": "2m_above_ground",
     "UGRD": "10m_above_ground",
     "VGRD": "10m_above_ground",
-    "TSOIL": "0_04-0_04m_below_surface",
-    "SOILW": "0_04-0_04m_below_surface",
+    "TSOIL": "0.04_0.04m_below_ground",
+    "SOILW": "0.04_0.04m_below_ground",
+}
+
+CALCULATED_VAR_DEPENDENT_VARS = {
+    "WSPD": ["UGRD", "VGRD"],
+    "WDIR": ["UGRD", "VGRD"],
 }
 
 
@@ -79,6 +84,8 @@ class HRRRVar(StrEnum):
     VGRD = "VGRD"
     TSOIL = "TSOIL"
     SOILW = "SOILW"
+    WSPD = "WSPD"
+    WDIR = "WDIR"
 
     @property
     def level(self) -> HRRRLevel:
@@ -87,6 +94,36 @@ class HRRRVar(StrEnum):
         :return: level of the variable
         """
         return VALID_HRRR_LEVELS[self.value]
+    
+    @property
+    def calculated(self) -> bool:
+        """
+        Check if the variable is calculated from other variables.
+        :return: True if the variable is calculated, False otherwise
+        """
+        return self.value in CALCULATED_VAR_DEPENDENT_VARS
+    
+    @property
+    def dependent_vars(self) -> list[HRRRVar]:
+        """
+        Get the dependent variables if the variable is calculated.
+        :return: list of dependent HRRRVar
+        """
+        if self.calculated:
+            return [HRRRVar(var) for var in CALCULATED_VAR_DEPENDENT_VARS[self.value]]
+        return [self.value]
+        
+    @property
+    def s3_root(self) -> str:
+        """
+        Get the S3 root for the variable.
+        :return: S3 root path
+        """
+        if self.value in ["TSOIL", "SOILW"]:
+            return f"s3://hrrrzarr/prs/"
+        
+        else:
+            return f"s3://hrrrzarr/sfc/"
 
 
 class Latitude:

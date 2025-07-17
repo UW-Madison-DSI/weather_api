@@ -17,6 +17,11 @@ logger.setLevel(logging.DEBUG)
 app = FastAPI(debug=True)
 
 
+@app.get("/")
+async def read_root():
+    return {"HRRR_API": "Welcome, this is the HRRR API. Use /docs for documentation."}
+
+
 @app.get("/api/v1/hrrr/{request_type}/{output_format}/")
 async def root(
     request: Annotated[Request, Query()],

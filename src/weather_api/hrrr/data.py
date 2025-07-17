@@ -8,15 +8,40 @@ from dotenv import load_dotenv
 import logging
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
+from weather_api.hrrr.calculated import calculate
+
 
 load_dotenv()
-
 logger = logging.getLogger(__name__)
+
+
+def conus_var(
+    var: HRRRVar, timestamp: datetime,
+    fs: s3fs.S3FileSystem | None = None,
+    write_to_disk: bool = True, clobber: bool = False
+) -> xr.Dataset:
+    """
+    Fetch variable analysis data for whole CONUS
+    :param var: varname str
+    :param timestamp: datetime (assume UTC)
+    """
+    if not var.calculated:
+        return conus_hrrr_zarr_var(var=var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber)
+    
+    else:
+        dependent_var_dses = []
+        for dependent_var in var.dependent_vars:
+            dependent_var_dses.append(
+                conus_hrrr_zarr_var(
+                    var=dependent_var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber
+                )
+            )
+        return calculate(var=var, dependent_var_dses=dependent_var_dses)
 
 
 def conus_hrrr_zarr_var(
     var: HRRRVar, timestamp: datetime,
-    s3_root: str = "s3://hrrrzarr/sfc/", fs: s3fs.S3FileSystem | None = None,
+    fs: s3fs.S3FileSystem | None = None,
     write_to_disk: bool = True, clobber: bool = False
 ) -> xr.Dataset:
     """
@@ -40,8 +65,8 @@ def conus_hrrr_zarr_var(
     
     if not fs:
         fs = s3fs.S3FileSystem(anon=True)
-    url1 = f'{s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # actual temp data
-    url2 = f'{s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # temp data coords
+    url1 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # data
+    url2 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # coords
     file1 = s3fs.S3Map(url1, s3=fs)
     file2 = s3fs.S3Map(url2, s3=fs)
     try:
