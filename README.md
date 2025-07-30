@@ -11,10 +11,30 @@ cd weather_api
 pixi install
 ```
 
-# Basic Usage
+# Basic Usage / Run Locally
 1. Configure local zarr caching by editing example.env and saving as .env
 2. run the following script
 
 ```bash
 pixi run fastapi dev src/weather_api/main.py
 ```
+
+# Docker
+## build
+```bash
+docker build -t weatherapi .
+```
+
+## launch container
+edit and run `bash/weatherapi.sh` e.g.
+```bash
+docker run -d --name weatherapi_test -p 80:80 -v <your_local_weather_data_path>:/code/weather_api_data weatherapi
+```
+
+## view running api docs
+open [127.0.0.1/docs](127.0.0.1/docs) in your broswer. 
+
+## requests
+Make requests to the same url. e.g.
+
+[http://127.0.0.1/api/v1/hrrr/point/json/?var=WDIR&year=2025&month=07&day=03&hour=12&lat=40.0731&lon=-89.4032](http://127.0.0.1/api/v1/hrrr/point/json/?var=WDIR&year=2025&month=07&day=03&hour=12&lat=40.0731&lon=-89.4032)
