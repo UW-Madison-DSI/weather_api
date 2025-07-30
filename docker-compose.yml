@@ -1,0 +1,12 @@
+services:
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - .env
+    ports:
+      - "80:80"
+    volumes:
+      - ./weather_api_data:/code/weather_api_data

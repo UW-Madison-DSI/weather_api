@@ -3,6 +3,7 @@
 *.parquet
 *.bak
 *.nc
+*.tar
 weather_api_data/
 
 # pixi environments
