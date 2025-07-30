@@ -1,4 +1,8 @@
-FROM python:3.13
+FROM python:3.13-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /code
 RUN mkdir weather_api_data
@@ -6,12 +10,10 @@ RUN mkdir weather_api_data
 COPY ./pyproject.toml /code/pyproject.toml
 COPY ./pixi.lock /code/pixi.lock
 COPY .env /code/.env
-COPY ./src /code/src
-
+COPY ./src /code/src/
 
 RUN curl -fsSL https://pixi.sh/install.sh | sh
 ENV PATH="/root/.pixi/bin:$PATH"
 RUN pixi install
-# RUN /root/.pixi/bin/pixi install
 
 CMD ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80"]
