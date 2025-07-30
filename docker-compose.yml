@@ -1,12 +1,30 @@
 services:
 
-  api:
+  weatherapi:
     build:
       context: .
       dockerfile: Dockerfile
     environment:
       - .env
     ports:
-      - "80:80"
+      - "8000:80"
     volumes:
       - ./weather_api_data:/code/weather_api_data
+    labels:
+      - "traefik.enable=true"
+
+      # Make sure ...app_name.xxx below matches your `app_name` above
+      - "traefik.http.routers.weatherapi.rule=Host(`test.services.dsi.wisc.edu`)"  
+      - "traefik.http.routers.weatherapi.entrypoints=websecure"
+      - "traefik.http.routers.weatherapi.tls=true"
+      - "traefik.http.routers.weatherapi.tls.certresolver=myresolver"
+      
+      # If you use more than one network, you need to specify the network where Traefik is running
+      # You can safely skip it if you only use one network
+      # - "traefik.docker.network=traefik_network"  
+    networks:
+      - traefik_network
+
+networks:
+  traefik_network:
+    external: true
