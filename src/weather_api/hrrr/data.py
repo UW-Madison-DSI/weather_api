@@ -139,16 +139,17 @@ def get_state_shape(
     :param path_only: bool, optional
         If True, will return the path to the shapefile instead of the GeoDataFrame. Defaults to False.
     :param output_dir: Path, optional
-        The directory to save the shapefile. If None, will use the SHAPEFILE_PATH environment variable.
+        The directory to save the shapefile. If None, will use the SHAPEFILE_PATH environment variable, if that doesn't exist, defaults to: "./weather_api_data/state_shapefiles"
     :param clobber: bool, optional
         If True, will overwrite the existing shapefile if it exists. Defaults to False.
     :return: gpd.GeoDataFrame or Path
         A GeoDataFrame containing the shape of the specified state, or the path to the shapefile if path_only is True.
     """
     if not output_dir:
-        output_dir = Path(os.environ.get("SHAPEFILE_PATH")) / f"{state.value}"
+        output_dir = Path(os.environ.get("SHAPEFILE_PATH", "./weather_api_data/state_shapefiles")) / f"{state.value}"
     filename = f"cb_2018_us_state_{state.value}.shp"
     filepath = output_dir / filename
+    filepath.parent.mkdir(parents=True, exist_ok=True)
     if filepath.exists() and not clobber:
         if path_only:
             return filepath
