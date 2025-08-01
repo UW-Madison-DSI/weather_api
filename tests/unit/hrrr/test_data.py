@@ -6,7 +6,6 @@ from datetime import datetime
 import xarray as xr
 
 
-
 def test_conus_hrrr_zarr_var():
     timestamp = datetime(2025, 7, 1, 12)
     var = HRRRVar("TMP")
@@ -25,7 +24,6 @@ def test_conus_hrrr_zarr_var():
 )
 def test_conus_var(var, timestamp):
     ds = conus_var(var=var, timestamp=timestamp)
-    print(ds)
     assert isinstance(ds, xr.Dataset)
     assert var.value in ds.data_vars
     assert ds[var.value].values.any()

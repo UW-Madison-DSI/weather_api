@@ -6,6 +6,8 @@ from datetime import datetime
 import geopandas as gpd
 from dotenv import load_dotenv
 import logging
+from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_result, retry_if_exception_type
+
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 from weather_api.hrrr.calculated import calculate
@@ -37,8 +39,18 @@ def conus_var(
                 )
             )
         return calculate(var=var, dependent_var_dses=dependent_var_dses)
+    
+
+def download_is_none(value) -> bool:
+    """True if value is None, False otherwise."""
+    return value is None
 
 
+@retry(
+    retry=(retry_if_result(download_is_none) | retry_if_exception_type()),
+    wait=wait_fixed(2),
+    stop=stop_after_attempt(3), 
+)
 def conus_hrrr_zarr_var(
     var: HRRRVar, timestamp: datetime,
     fs: s3fs.S3FileSystem | None = None,
