@@ -114,14 +114,14 @@ def all_state_shapes(
     :return: gpd.GeoDataFrame
         A GeoDataFrame containing the shapes of all US states.
     """
-    state_boundaries_url = state_boundaries_url if state_boundaries_url else "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip"
+    state_boundaries_url_str = str(state_boundaries_url if state_boundaries_url else "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip")
     shapefile_path = shapefile_path.resolve() if shapefile_path else Path("./shapefiles").resolve()
-    state_boundaries_file_name = Path(state_boundaries_url.split("/")[-1]).with_suffix(".shp")
+    state_boundaries_file_name = Path(state_boundaries_url_str.split("/")[-1]).with_suffix(".shp")
     all_state_shapes_path = shapefile_path / state_boundaries_file_name.stem / state_boundaries_file_name
     if all_state_shapes_path.exists() and not clobber:
         all_states = gpd.read_file(all_state_shapes_path)
     else:
-        all_states = gpd.read_file(str(state_boundaries_url))
+        all_states = gpd.read_file(state_boundaries_url_str)
     try:
         all_state_shapes_path.parent.mkdir(parents=True, exist_ok=True)
         all_states.to_file(all_state_shapes_path)
