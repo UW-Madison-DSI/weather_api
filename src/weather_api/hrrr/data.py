@@ -1,26 +1,23 @@
-import os
 import xarray as xr
 import s3fs
 from pathlib import Path
 from datetime import datetime
 import geopandas as gpd
-from dotenv import load_dotenv
 import logging
 from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_result, retry_if_exception_type
-
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 from weather_api.hrrr.calculated import calculate
 
 
-load_dotenv()
 logger = logging.getLogger(__name__)
 
 
 def conus_var(
     var: HRRRVar, timestamp: datetime,
     fs: s3fs.S3FileSystem | None = None,
-    write_to_disk: bool = True, clobber: bool = False
+    write_to_disk: bool = True, clobber: bool = False,
+    local_hrrrzarr_cache_path: Path | None = None
 ) -> xr.Dataset:
     """
     Fetch variable analysis data for whole CONUS
@@ -28,14 +25,18 @@ def conus_var(
     :param timestamp: datetime (assume UTC)
     """
     if not var.calculated:
-        return conus_hrrr_zarr_var(var=var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber)
+        return conus_hrrr_zarr_var(
+            var=var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber,
+            local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
+        )
     
     else:
         dependent_var_dses = []
         for dependent_var in var.dependent_vars:
             dependent_var_dses.append(
                 conus_hrrr_zarr_var(
-                    var=dependent_var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber
+                    var=dependent_var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber,
+                    local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
                 )
             )
         return calculate(var=var, dependent_var_dses=dependent_var_dses)
@@ -54,7 +55,8 @@ def download_is_none(value) -> bool:
 def conus_hrrr_zarr_var(
     var: HRRRVar, timestamp: datetime,
     fs: s3fs.S3FileSystem | None = None,
-    write_to_disk: bool = True, clobber: bool = False
+    write_to_disk: bool = True, clobber: bool = False,
+    local_hrrrzarr_cache_path: Path | None = None
 ) -> xr.Dataset:
     """
     Fetch given HRRR variable analysis data for whole CONUS from Zarr store on S3.
@@ -68,7 +70,7 @@ def conus_hrrr_zarr_var(
     day = timestamp.strftime("%d")
     hour = timestamp.strftime("%H")
 
-    hrrr_data_dir = Path(os.environ.get("LOCAL_HRRRZARR_CACHE_PATH", "./")).resolve()
+    hrrr_data_dir = local_hrrrzarr_cache_path.resolve() if local_hrrrzarr_cache_path else Path("./")
     output_dir = hrrr_data_dir / Path(f"{var}/{year}/{month}/{day}")
     filename = f"HRRR_{var}_{date}_{hour}z_anl.nc"
     filepath = output_dir / filename
@@ -97,7 +99,11 @@ def conus_hrrr_zarr_var(
     return ds
 
 
-def all_state_shapes(clobber: bool = False) -> gpd.GeoDataFrame:
+def all_state_shapes(
+        clobber: bool = False, 
+        state_boundaries_url: str | None = None,
+        shapefile_path: Path | None = None,
+    ) -> gpd.GeoDataFrame:
     """
     Get all US state shapes from either a local shapefile or a URL.
     If the shapefile already exists and clobber is False, it will return the existing shapes.
@@ -108,8 +114,8 @@ def all_state_shapes(clobber: bool = False) -> gpd.GeoDataFrame:
     :return: gpd.GeoDataFrame
         A GeoDataFrame containing the shapes of all US states.
     """
-    state_boundaries_url = os.environ.get("STATE_BOUNDARIES_URL", "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip")
-    shapefile_path = Path(os.environ.get("SHAPEFILE_PATH", "./shapefiles")).resolve()
+    state_boundaries_url = state_boundaries_url if state_boundaries_url else "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip"
+    shapefile_path = shapefile_path.resolve() if shapefile_path else Path("./shapefiles").resolve()
     state_boundaries_file_name = Path(state_boundaries_url.split("/")[-1]).with_suffix(".shp")
     all_state_shapes_path = shapefile_path / state_boundaries_file_name.stem / state_boundaries_file_name
     if all_state_shapes_path.exists() and not clobber:
@@ -130,6 +136,8 @@ def get_state_shape(
     path_only: bool = False, 
     output_dir: Path | None = None,
     clobber: bool = False,
+    shapefile_path: Path | None = None,
+    state_boundaries_url: str | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Get the shape of a specific US state from either a local shapefile or a URL.
@@ -146,7 +154,8 @@ def get_state_shape(
         A GeoDataFrame containing the shape of the specified state, or the path to the shapefile if path_only is True.
     """
     if not output_dir:
-        output_dir = Path(os.environ.get("SHAPEFILE_PATH", "./weather_api_data/state_shapefiles")) / f"{state.value}"
+        basepath = shapefile_path.resolve() if shapefile_path else Path("./weather_api_data/state_shapefiles")
+        output_dir = basepath / f"{state.value}"
     filename = f"cb_2018_us_state_{state.value}.shp"
     filepath = output_dir / filename
     filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -156,7 +165,7 @@ def get_state_shape(
         return gpd.read_file(filepath)
 
     # create shape file if it doesn't exist
-    us_states = all_state_shapes()
+    us_states = all_state_shapes(shapefile_path=shapefile_path, state_boundaries_url=state_boundaries_url)
     state_shape = us_states[us_states["STUSPS"] == state.value]
     filepath.parent.mkdir(exist_ok=True, parents=True)
     state_shape = state_shape.to_crs(epsg=4326)

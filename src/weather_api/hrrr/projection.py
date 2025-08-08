@@ -1,25 +1,22 @@
-import os
 import pyproj
 import pandas as pd
 from pathlib import Path
 import cartopy.crs as ccrs
 import geopandas as gpd
 from shapely.ops import transform
-from dotenv import load_dotenv
 import logging
 
 from weather_api.hrrr.schema import Latitude, Longitude, Point, BoundingBox, CONUSState
 from weather_api.hrrr.data import get_state_shape
 
 
-load_dotenv()
-
 logger = logging.getLogger(__name__)
+
 
 def get_hrrr_proj_params(
         hrrr_proj_params_json_path: Path | None = None, 
         hrrr_proj_params_url: str | None = None,
-        clobber: bool = False
+        clobber: bool = False,
     ) -> pd.DataFrame:
     """
     Load HRRR projection params from disk, unless param json file doesn't exist then Get HRRR 
@@ -39,10 +36,9 @@ def get_hrrr_proj_params(
     pd.DataFrame
         DataFrame containing the HRRR projection parameters.
     """
-    if not hrrr_proj_params_json_path:
-        hrrr_proj_params_json_path = Path(os.environ.get("PROJECTION_PARAMETERS_PATH", "./")).resolve() / "HRRR_projparams.json"
-    if not hrrr_proj_params_url:
-        hrrr_proj_params_url = "https://hrrrzarr.s3.amazonaws.com/grid/projparams.json"
+    
+    hrrr_proj_params_json_path = (hrrr_proj_params_json_path if hrrr_proj_params_json_path else Path("./")) / "HRRR_projparams.json"
+    hrrr_proj_params_url = hrrr_proj_params_url if hrrr_proj_params_url else "https://hrrrzarr.s3.amazonaws.com/grid/projparams.json"
 
     if not hrrr_proj_params_json_path.exists() or clobber:   
         hrrr_proj_params_df = pd.read_json(hrrr_proj_params_url,  orient='index')
@@ -57,13 +53,16 @@ def get_hrrr_proj_params(
 
 
 class HRRRProjection:
-    def __init__(self, hrrr_proj_params_url: str | None = None):
+    def __init__(self, hrrr_proj_params_json_path: Path | None = None, hrrr_proj_params_url: str | None = None):
         """
         Get HRRR Projection details
         :param hrrr_proj_params_url: str, optional
             URL to the HRRR projection parameters JSON file. If None, defaults to a predefined URL.
         """
-        self.hrrr_proj: pd.DataFrame = get_hrrr_proj_params(hrrr_proj_params_url=hrrr_proj_params_url)
+        self.hrrr_proj: pd.DataFrame = get_hrrr_proj_params(
+            hrrr_proj_params_json_path=hrrr_proj_params_json_path,
+            hrrr_proj_params_url=hrrr_proj_params_url
+        )
         self.lat_0 = self.hrrr_proj.loc['lat_0'].astype("float32").squeeze()
         self.lat_1 = self.hrrr_proj.loc['lat_1'].astype("float32").squeeze()
         self.lat_2 = self.hrrr_proj.loc['lat_2'].astype("float32").squeeze()
@@ -93,7 +92,12 @@ class HRRRProjection:
 
 
 class Projector:
-    def __init__(self, source_crs: ccrs.Projection | None = None, target_crs: ccrs.Projection | None = None):
+    def __init__(self, 
+            source_crs: ccrs.Projection | None = None, 
+            target_crs: ccrs.Projection | None = None,
+            hrrr_proj_params_json_path: Path | None = None,
+            hrrr_proj_params_url: str | None = None,
+        ):
         """
         Project coordinates from source projection to target projection for point, bounding box, and state shapes.
         :param source_crs: Source coordinate reference system (default is PlateCarree). EPSG:4326
@@ -104,7 +108,10 @@ class Projector:
         else:
             self.source_crs = source_crs
         if not target_crs:
-            self.target_crs = HRRRProjection().cartopy_lcc()
+            self.target_crs = HRRRProjection(
+                hrrr_proj_params_json_path=hrrr_proj_params_json_path, 
+                hrrr_proj_params_url=hrrr_proj_params_url
+            ).cartopy_lcc()
         else: 
             self.target_crs = target_crs
     

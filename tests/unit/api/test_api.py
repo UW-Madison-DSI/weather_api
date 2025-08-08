@@ -2,6 +2,7 @@ import pytest
 import cartopy.crs as ccrs
 from weather_api.hrrr.projection import Projector
 from weather_api.hrrr.schema import Point, BoundingBox
+from weather_api.config import load_config
 
 
 @pytest.mark.parametrize(
@@ -25,10 +26,14 @@ def test_projector_operations_reversible_for_points_and_bboxes(shape: Point | Bo
     Test that the projector operations are reversible.
     instantiate two projectors with target and source CRS set to each other's
     """
-    forward_projector = Projector()
+    config = load_config()
+    forward_projector = Projector(
+        hrrr_proj_params_json_path=config.hrrr_proj_params_json_path,
+        hrrr_proj_params_url=config.hrrr_proj_params_url
+    )
     reverse_projector = Projector(
         source_crs=forward_projector.target_crs, 
-        target_crs=forward_projector.source_crs
+        target_crs=forward_projector.source_crs,
     )
     projected = forward_projector.project(shape)
     reverted = reverse_projector.project(projected)

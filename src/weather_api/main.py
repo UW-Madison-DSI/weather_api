@@ -9,12 +9,15 @@ from io import BytesIO
 from weather_api.api.schema import Request
 from weather_api.api.engine import get_data
 from weather_api.hrrr.schema import Point, BoundingBox
+from weather_api.config import load_config
 
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
 
 app = FastAPI(debug=True)
+
+config = load_config()
 
 
 @app.get("/")
@@ -55,7 +58,7 @@ async def root(
         case _:
             raise ValueError("Either point, bbox, or state must be provided.")
     
-    result_da = get_data(request=request, shape=shape)
+    result_da = get_data(request=request, shape=shape, config=config)
 
     match output_format:
         case "netcdf":

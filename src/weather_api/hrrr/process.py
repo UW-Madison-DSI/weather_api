@@ -4,6 +4,7 @@ import xarray as xr
 from copy import copy
 import cartopy.crs as ccrs
 import geopandas as gpd
+from pathlib import Path
 
 from weather_api.hrrr.schema import Point, BoundingBox, HRRRVar, CONUSState
 from weather_api.hrrr.data import get_state_shape
@@ -43,14 +44,23 @@ def epsg4326_grid_ds_from_bbox(bbox: BoundingBox, var: HRRRVar, grid_resolution:
 
 
 class Subsetter:
-    def __init__(self, ds: xr.Dataset, projector: Projector = Projector()):
+    def __init__(
+            self, ds: xr.Dataset, projector: Projector | None = None, 
+            hrrr_proj_params_json_path: Path | None = None, 
+            hrrr_proj_params_url: str | None = None,
+        ):
         """
         Subset the dataset to the specified bounding box. NB projector target_crs must be set to
         the same projection as the dataset ds.
         :param ds: xarray Dataset to subset.
-        :param projector: Projector object to project coordinates.
+        :param projector: optional Projector object to project coordinates. If not supplied default options Projector is used.
         """
         self.ds = ds
+        if not projector:
+            projector = Projector(
+                hrrr_proj_params_json_path=hrrr_proj_params_json_path, 
+                hrrr_proj_params_url=hrrr_proj_params_url
+            )
         self.projector = projector
         print(f"loaded crs: {self.ds.rio.crs=}")
         if not self.ds.rio.crs:
@@ -59,7 +69,8 @@ class Subsetter:
         self.original_shape: Point | BoundingBox | gpd.GeoDataFrame = None
         self.projected_shape: Point | BoundingBox | gpd.GeoDataFrame = None
 
-    def subset(self, var: HRRRVar | str, shape: Point | BoundingBox | CONUSState) -> xr.DataArray:
+    def subset(self, var: HRRRVar | str, shape: Point | BoundingBox | CONUSState, 
+               state_shapefile_path: Path | None = None, state_boundaries_url: str | None = None) -> xr.DataArray:
         """
         Subset the dataset to the specified bounding box. Return data reprojected.
         if bbox is not in the same projection as the dataset ds, it will be assumed to be in EPSG:3436 and projected to ds projection.
@@ -76,7 +87,9 @@ class Subsetter:
             case BoundingBox():
                 da = self.bbox(bbox=shape, var=var)
             case CONUSState():
-                da = self.state(state=shape, var=var)
+                da = self.state(state=shape, var=var, 
+                                state_shapefile_path=state_shapefile_path, 
+                                state_boundaries_url=state_boundaries_url)
             case _:
                 raise TypeError("shape is unsupported object type. Must be Point, BoundingBox, or GeoDataFrame.")
         
@@ -132,7 +145,9 @@ class Subsetter:
         da_subset.longitude.attrs["units"] = "degrees"
         return da_subset
     
-    def state(self, state: CONUSState, var: str) -> xr.DataArray:
+    def state(self, state: CONUSState, var: str, 
+              state_shapefile_path: Path | None = None, state_boundaries_url: str | None = None
+        ) -> xr.DataArray:
         """
         Subset the dataset to the specified state shape. Return data reprojected.
         :param state: USState object specifying the area to subset.
@@ -147,7 +162,12 @@ class Subsetter:
         )
         ds_buffer = self.ds.to_netcdf()
         salem_ds = salem.open_xr_dataset(ds_buffer)
-        state_shapefile_path = get_state_shape(state, path_only=True)
+        state_shapefile_path = get_state_shape(
+            state, 
+            path_only=True, 
+            shapefile_path=state_shapefile_path, 
+            state_boundaries_url=state_boundaries_url,
+        )
         shdf = salem.read_shapefile(state_shapefile_path)
         sub_ds = salem_ds.salem.subset(shape=shdf, margin=2)
         sub_roi_ds = sub_ds[var].salem.roi(shape=shdf) # just the shape file data in HRRR proj

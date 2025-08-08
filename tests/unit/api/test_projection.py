@@ -1,16 +1,21 @@
 import cartopy.crs as ccrs
 
 from weather_api.hrrr.projection import Projector, HRRRProjection, BoundingBox, Point
+from weather_api.config import load_config
 
 
 def test_projector_point():
+    config = load_config()
     p = Projector(
         source_crs=ccrs.PlateCarree(),
-        target_crs=HRRRProjection().cartopy_lcc()
+        target_crs=HRRRProjection(
+            hrrr_proj_params_json_path=config.hrrr_proj_params_json_path,
+            hrrr_proj_params_url=config.hrrr_proj_params_url
+        ).cartopy_lcc(),
     )
     reverse_projector = Projector(
         source_crs=p.target_crs,
-        target_crs=p.source_crs
+        target_crs=p.source_crs,
     )
     starting_point = Point(38.0, -104.0)
     starting_point_in_hrrr = p.project(starting_point)
@@ -19,13 +24,17 @@ def test_projector_point():
 
 
 def test_projector_bounding_box():
+    config = load_config()
     p = Projector(
         source_crs=ccrs.PlateCarree(),
-        target_crs=HRRRProjection().cartopy_lcc()
+        target_crs=HRRRProjection(
+            hrrr_proj_params_json_path=config.hrrr_proj_params_json_path,
+            hrrr_proj_params_url=config.hrrr_proj_params_url
+        ).cartopy_lcc()
     )
     reverse_projector = Projector(
         source_crs=p.target_crs,
-        target_crs=p.source_crs
+        target_crs=p.source_crs,
     )
     starting_bbox = BoundingBox(
         bottom_left=Point(38.0, -104.0),

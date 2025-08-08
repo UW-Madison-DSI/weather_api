@@ -4,9 +4,11 @@ import xarray as xr
 from weather_api.api.engine import get_data
 from weather_api.api.schema import Request
 from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
+from weather_api.config import load_config
 
 
 def test_get_data_point():
+    config = load_config()
     api_request = Request(
         var=HRRRVar.TMP,
         year=2023,
@@ -17,7 +19,7 @@ def test_get_data_point():
         lon=-104.0
     )
     shape = Point(lat=38.0, lon=-104.0)
-    da = get_data(request=api_request, shape=shape)
+    da = get_data(request=api_request, shape=shape, config=config)
     assert da is not None, "DataArray should not be None"
     assert isinstance(da, xr.DataArray), "Returned data should be an xarray DataArray"
     assert da.name == api_request.var.value, f"DataArray variable name should match api_request var {api_request.var.value}"
@@ -53,7 +55,8 @@ def test_get_data_point():
     ]
 )
 def test_get_data_bbox_or_state(api_request, shape):
-    da = get_data(request=api_request, shape=shape)
+    config = load_config()
+    da = get_data(request=api_request, shape=shape, config=config)
     assert da is not None, "DataArray should not be None"
     assert isinstance(da, xr.DataArray), "Returned data should be an xarray DataArray"
     assert da.name == api_request.var.value, f"DataArray variable name should match api_request var {api_request.var.value}"

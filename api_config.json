@@ -1,0 +1,7 @@
+{
+    "local_hrrrzarr_cache_path": "./weather_api_data/HRRR/",
+    "hrrr_proj_params_json_path": "./weather_api_data/projection_parameters/",
+    "hrrr_proj_params_url": "https://hrrrzarr.s3.amazonaws.com/grid/projparams.json", 
+    "state_shapefile_path": "./weather_api_data/state_shapefiles",
+    "state_boundaries_url": "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip"
+}
