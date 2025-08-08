@@ -121,7 +121,7 @@ def all_state_shapes(
     if all_state_shapes_path.exists() and not clobber:
         all_states = gpd.read_file(all_state_shapes_path)
     else:
-        all_states = gpd.read_file(state_boundaries_url)
+        all_states = gpd.read_file(str(state_boundaries_url))
     try:
         all_state_shapes_path.parent.mkdir(parents=True, exist_ok=True)
         all_states.to_file(all_state_shapes_path)

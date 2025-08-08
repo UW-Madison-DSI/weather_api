@@ -41,7 +41,7 @@ def get_hrrr_proj_params(
     hrrr_proj_params_url = hrrr_proj_params_url if hrrr_proj_params_url else "https://hrrrzarr.s3.amazonaws.com/grid/projparams.json"
 
     if not hrrr_proj_params_json_path.exists() or clobber:   
-        hrrr_proj_params_df = pd.read_json(hrrr_proj_params_url,  orient='index')
+        hrrr_proj_params_df = pd.read_json(str(hrrr_proj_params_url),  orient='index')
         hrrr_proj_params_json_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             hrrr_proj_params_df.to_json(hrrr_proj_params_json_path)
