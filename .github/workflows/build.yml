@@ -48,7 +48,7 @@ jobs:
 
         - name: Log in to GHCR
           if: github.event_name != 'pull_request'
-          uses: docker/login-action@v3 # Action to log into a Docker registry
+          uses: docker/login-action@v3
           with:
             registry: ghcr.io
             username: ${{ github.repository_owner }} # Your Docker Hub username (stored as a secret)
@@ -65,9 +65,9 @@ jobs:
             pull: true
 
         - name: Build and push Docker image
-          uses: docker/build-push-action@v5 # Action to build and optionally push Docker images
+          uses: docker/build-push-action@v5
           with:
-            context: . # Specifies the build context (the directory containing your Dockerfile)
+            context: .
             file: Dockerfile
             tags: ${{ steps.meta.outputs.tags }}
             labels: ${{ steps.meta.outputs.labels }}
