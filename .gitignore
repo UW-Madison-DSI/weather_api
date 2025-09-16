@@ -4,7 +4,13 @@
 *.bak
 *.nc
 *.tar
+*.cpg
+*.dbf
+*.prj
+*.shp
+*.shx
 weather_api_data/
+pgdata/
 
 # pixi environments
 .pixi

@@ -1,13 +1,34 @@
 services:
+  postgis:
+    build:
+      context: ./postgis_db/
+      dockerfile: Dockerfile
+    container_name: weather_api_postgis_db
+    restart: unless-stopped
+    env_file:
+        - .env
+    ports:
+      - "5432:5432"
+    volumes:
+      - ${LOCAL_DATABASE_FOLDER}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   weatherapi:
     build:
-      context: .
+      context: ./weather_api/
       dockerfile: Dockerfile
-    environment:
-      - .env
     ports:
       - "8000:80"
+    env_file:
+      - .env
+    depends_on:
+      postgis:
+        condition: service_healthy
     volumes:
       - ./weather_api_data:/code/weather_api_data
     labels:
@@ -28,3 +49,7 @@ services:
 networks:
   traefik_network:
     external: true
+
+volumes:
+  pgdata:
+    driver: local
