@@ -1,3 +1,5 @@
+\getenv postgres_db POSTGRES_DB
+
 -- ensure postgis extension loaded
 CREATE EXTENSION postgis;
 
@@ -5,8 +7,8 @@ CREATE EXTENSION postgis;
 CREATE EXTENSION postgis_raster;
 
 -- enable out db rasters
-ALTER DATABASE postgres SET postgis.enable_outdb_rasters = true;
-ALTER DATABASE postgres SET postgis.gdal_enabled_drivers TO 'ENABLE_ALL';
+ALTER DATABASE :postgres_db SET postgis.enable_outdb_rasters = true;
+ALTER DATABASE :postgres_db SET postgis.gdal_enabled_drivers TO 'ENABLE_ALL';
 
 -- config HRRR projection
 INSERT INTO spatial_ref_sys (srid, auth_name, auth_srid, proj4text, srtext) 

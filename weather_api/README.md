@@ -28,7 +28,7 @@ docker build -t weatherapi .
 ## launch container
 edit and run `bash/weatherapi.sh` e.g.
 ```bash
-docker run -d --name weatherapi_test -p 80:80 -v <your_local_weather_data_path>:/app/weather_api_data weatherapi
+    docker run -d --name weatherapi_test -p 80:80 -v <your_local_weather_data_path>:/app/weather_api_data weatherapi
 ```
 
 ## view running api docs

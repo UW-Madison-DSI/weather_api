@@ -1,1 +1,0 @@
-docker run -d --name weatherapi_test -p 80:80 -v ~/weather_api_data:/code/weather_api_data weatherapi
