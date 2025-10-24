@@ -5,7 +5,6 @@ import logging
 from typing import Annotated, Literal
 from io import BytesIO
 
-
 from weather_api.api.schema import Request
 from weather_api.api.engine import get_data
 from weather_api.hrrr.schema import Point, BoundingBox

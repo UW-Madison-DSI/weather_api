@@ -64,12 +64,29 @@ VALID_HRRR_LEVELS = {
     "VGRD": "10m_above_ground",
     "TSOIL": "0.04_0.04m_below_ground",
     "SOILW": "0.04_0.04m_below_ground",
+    "WSPD": "10m_above_ground",
+    "WDIR": "10m_above_ground",
+}
+
+VALID_HRRR_UNITS = {
+    "PRES": "Pa",
+    "TMP": "K",
+    "DPT": "K",
+    "RH": "%",
+    "UGRD": "m/s",
+    "VGRD": "m/s",
+    "TSOIL": "K",
+    "SOILW": "fraction",
+    "WSPD": "m/s",
+    "WDIR": "degrees",
 }
 
 CALCULATED_VAR_DEPENDENT_VARS = {
     "WSPD": ["UGRD", "VGRD"],
     "WDIR": ["UGRD", "VGRD"],
 }
+
+
 
 
 type HRRRLevel = Literal["surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"]
@@ -95,6 +112,10 @@ class HRRRVar(StrEnum):
         """
         return VALID_HRRR_LEVELS[self.value]
     
+    @property
+    def units(self) -> str:
+        return VALID_HRRR_UNITS[self.value]
+
     @property
     def calculated(self) -> bool:
         """

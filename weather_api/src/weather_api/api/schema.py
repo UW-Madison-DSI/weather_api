@@ -68,6 +68,10 @@ class Request(BaseModel):
     month: Annotated[int, Query(ge=1, le=12)]
     day: Annotated[int, Query(ge=1, le=31)]
     hour: Annotated[int, Query(ge=0, le=23)]
+    year_end: Annotated[int | None, Query(ge=2014, le=datetime.now().year)] = None
+    month_end: Annotated[int | None, Query(ge=1, le=12)] = None
+    day_end: Annotated[int | None, Query(ge=1, le=31)] = None
+    hour_end: Annotated[int | None, Query(ge=0, le=23)] = None
     lat: Annotated[float | None, Query(ge=24, le=50)] = None
     lon: Annotated[float | None, Query(ge=-125, le=-67)] = None
     ll_lon: Annotated[float | None, Query(ge=-125, le=-67)] = None

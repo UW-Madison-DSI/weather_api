@@ -1,10 +1,14 @@
-import xarray as xr
 import s3fs
-from pathlib import Path
-from datetime import datetime
-import geopandas as gpd
 import logging
-from tenacity import retry, stop_after_attempt, wait_fixed, retry_if_result, retry_if_exception_type
+import numpy as np
+import xarray as xr
+import geopandas as gpd
+from pathlib import Path
+from datetime import datetime, timedelta
+from tenacity import (
+    retry, stop_after_attempt, wait_fixed, retry_if_result, 
+    retry_if_exception_type
+)
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 from weather_api.hrrr.calculated import calculate
@@ -13,10 +17,39 @@ from weather_api.hrrr.calculated import calculate
 logger = logging.getLogger(__name__)
 
 
-def conus_var(
-    var: HRRRVar, timestamp: datetime,
+def fetch_data(
+    var: HRRRVar, 
+    timestamp: datetime, end_timestamp: datetime,
     fs: s3fs.S3FileSystem | None = None,
     write_to_disk: bool = True, clobber: bool = False,
+    local_hrrrzarr_cache_path: Path | None = None
+) -> xr.Dataset:
+    """
+    make required number of conus_var calls per timestamp delta.
+    """
+    hours = int((end_timestamp - timestamp).total_seconds() // (60 * 60))
+    timestamps = [timestamp + timedelta(hours=delta_hours) for delta_hours in range(hours)]
+    dses = []
+    for timestamp in timestamps:
+        dses.append(
+            conus_var(
+                var=var,
+                timestamp=timestamp,
+                fs=fs, 
+                write_to_disk=write_to_disk, 
+                clobber=clobber, 
+                local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
+            )
+        )
+    return xr.concat(dses, dim="time")
+    
+
+def conus_var(
+    var: HRRRVar, 
+    timestamp: datetime,
+    fs: s3fs.S3FileSystem | None = None,
+    write_to_disk: bool = True, 
+    clobber: bool = False,
     local_hrrrzarr_cache_path: Path | None = None
 ) -> xr.Dataset:
     """
@@ -26,7 +59,11 @@ def conus_var(
     """
     if not var.calculated:
         return conus_hrrr_zarr_var(
-            var=var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber,
+            var=var, 
+            timestamp=timestamp, 
+            fs=fs, 
+            write_to_disk=write_to_disk, 
+            clobber=clobber,
             local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
         )
     
@@ -35,7 +72,11 @@ def conus_var(
         for dependent_var in var.dependent_vars:
             dependent_var_dses.append(
                 conus_hrrr_zarr_var(
-                    var=dependent_var, timestamp=timestamp, fs=fs, write_to_disk=write_to_disk, clobber=clobber,
+                    var=dependent_var, 
+                    timestamp=timestamp, 
+                    fs=fs, 
+                    write_to_disk=write_to_disk, 
+                    clobber=clobber,
                     local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
                 )
             )
@@ -79,6 +120,7 @@ def conus_hrrr_zarr_var(
     
     if not fs:
         fs = s3fs.S3FileSystem(anon=True)
+    
     url1 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # data
     url2 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # coords
     file1 = s3fs.S3Map(url1, s3=fs)
@@ -88,7 +130,18 @@ def conus_hrrr_zarr_var(
     except FileNotFoundError as e:
         raise FileNotFoundError(f"No Data found for HRRR variable={var.value}, at level={var.level}, at time={year}-{month}-{day}:{hour}Z") from e
 
-    ds[var] = ds[var].astype("float32")
+    hrrr_attrs=dict(
+        hrrr_var=var.name,
+        hrrr_var_level=var.level,
+        hrrr_var_units=var.units,
+        hrrr_year=year,
+        hrrr_month=month,
+        hrrr_day=day,
+        hrrr_hour=hour
+    )
+    ds = ds.assign_coords(time=[np.datetime64(timestamp, "ns")])
+    ds[var] = ds[var].astype("float32").assign_attrs(hrrr_attrs)
+    ds = ds.assign_attrs(hrrr_attrs)
 
     if write_to_disk:
         output_dir.mkdir(parents=True, exist_ok=True)
