@@ -17,6 +17,41 @@ from weather_api.hrrr.calculated import calculate
 logger = logging.getLogger(__name__)
 
 
+import os
+from contextlib import contextmanager
+
+@contextmanager
+def anonymous_s3fs_env():
+    """
+    Clear AWS environment variables temporarily, then restore.
+    """
+    # List of environment variables to clear
+    aws_vars = [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_S3_ENDPOINT",
+        "AWS_DEFAULT_REGION",
+        "AWS_VIRTUAL_HOSTING",
+        "S3_BUCKET_NAME"
+    ]
+
+    # Save current values
+    original_env = {var: os.environ.get(var) for var in aws_vars}
+
+    # Clear them
+    for var in aws_vars:
+        os.environ.pop(var, None)
+
+    try:
+        yield
+    finally:
+        # Restore original values
+        for var, value in original_env.items():
+            if value is not None:
+                os.environ[var] = value
+
+
 def fetch_data(
     var: HRRRVar, 
     timestamp: datetime, end_timestamp: datetime,
@@ -119,7 +154,8 @@ def conus_hrrr_zarr_var(
         return xr.open_dataset(filepath, decode_coords="all")
     
     if not fs:
-        fs = s3fs.S3FileSystem(anon=True)
+        with anonymous_s3fs_env():
+            fs = s3fs.S3FileSystem(anon=True)
     
     url1 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # data
     url2 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # coords
@@ -127,8 +163,9 @@ def conus_hrrr_zarr_var(
     file2 = s3fs.S3Map(url2, s3=fs)
     try:
         ds = xr.open_mfdataset([file1, file2], engine='zarr', chunks={})
-    except FileNotFoundError as e:
-        raise FileNotFoundError(f"No Data found for HRRR variable={var.value}, at level={var.level}, at time={year}-{month}-{day}:{hour}Z") from e
+    except Exception as e:
+        logger.error(f"Failure to extract data for HRRR variable={var.value}, time={year}-{month}-{day}:{hour}Z, S3 urls: {url1}, {url2}")
+        raise e
 
     hrrr_attrs=dict(
         hrrr_var=var.name,

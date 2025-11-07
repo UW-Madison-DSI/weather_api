@@ -2341,7 +2341,7 @@ packages:
   license: Apache-2.0
   license_family: Apache
   purls:
-  - pkg:pypi/boto3?source=compressed-mapping
+  - pkg:pypi/boto3?source=hash-mapping
   size: 83912
   timestamp: 1743778762236
 - conda: https://conda.anaconda.org/conda-forge/noarch/botocore-1.35.53-pyge310_1234567_0.conda
@@ -10151,7 +10151,7 @@ packages:
 - pypi: ./
   name: weather-api
   version: 0.1.0
-  sha256: 3b5169536762ebd5861bd861304605c96a92a0e7ae94189163b91abf622e53d3
+  sha256: 8aa7e651f173e12c683c8ebde17ce83d4ff0122be49391181d7023eba6d02da4
   requires_dist:
   - nest-asyncio
   - psycopg[binary]>=3.2.9,<4
