@@ -26,12 +26,12 @@ ON CONFLICT (srid) DO NOTHING;
 CREATE TABLE conus_raster_catalog (
     id SERIAL PRIMARY KEY,
     rast raster,
-    timestamp timestamptz,
-    data_type TEXT, -- e.g., 'temperature', 'humidity', 'wind_direction'
+    timepoint timestamptz,
+    data_var TEXT, -- e.g., 'TMP', 'RH', 'WDIR'
     source_file TEXT,
     CONSTRAINT enforce_srid CHECK (ST_SRID(rast) = 990099)
 );
 
 CREATE INDEX idx_raster_geom ON conus_raster_catalog USING GIST (ST_ConvexHull(rast));
-CREATE INDEX idx_raster_time ON conus_raster_catalog (timestamp);
-CREATE INDEX idx_raster_type ON conus_raster_catalog (data_type);
+CREATE INDEX idx_raster_time ON conus_raster_catalog (timepoint);
+CREATE INDEX idx_raster_type ON conus_raster_catalog (data_var);

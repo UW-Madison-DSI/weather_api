@@ -23,4 +23,4 @@ echo "Shapefile loaded successfully!"
 
 echo "Removing downloaded files..."
 rm -rf "$SHAPEFILE_DIR"
-echo "Downloaded removed."
+echo "Downloaded files removed."
