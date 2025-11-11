@@ -6,8 +6,8 @@ import subprocess
 import numpy as np
 import xarray as xr
 from pathlib import Path
-from datetime import datetime
 from rasterio.io import MemoryFile
+from datetime import datetime, timezone
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState, BoundingBox, Point
 
@@ -40,7 +40,7 @@ class ConnectionString:
         return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
 
-class PostGISInterface:
+class PostGISRasterInterface:
     """
     configure a resuable object to upload outdb raster information for (s3) files to the PostGIS DB using raster2pgsql
 
@@ -83,7 +83,7 @@ class PostGISInterface:
         """raster2pgsql command to create entry in raster table in postGIS pointing to geotif outside DB"""
         if not raster2pgql_flags:
             raster2pgql_flags=[
-                "Y",  # copy not update
+                "Y 50", # copy not update
                 "b 1", # extract band 1 of the raster
                 "a", # append to existing table
                 "R", # register raster as outdb
@@ -92,7 +92,7 @@ class PostGISInterface:
         flags_str = " -" +" -".join(raster2pgql_flags)
         return f'raster2pgsql -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | psql -d {self.postgres_connection_string}'
     
-    def check_raster_data_exists(self, var=HRRRVar, timestamp=datetime) -> bool:
+    def check_raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
         check_exists_query = f"""
             SELECT COUNT(1)
             FROM public.conus_raster_catalog
@@ -145,56 +145,10 @@ class PostGISInterface:
             self.conn.commit()
 
 
-def bbox_query(
-    var: HRRRVar,
-    timepoint: datetime,
-    bbox: BoundingBox,
-    export_epsg: int = 4326, 
-    hrrr_srid: int = 990099
-) -> str:
-    """
-    build query to fetch bbox from public.conus_raster_catalog query will return geotiff bytes
-    e.g.
-        cur.execute(sql)
-        geotiff_bytes = cur.fetchone()[0]
-    """
-    extent = bbox.extent()
-    bbox_ll_x: float = extent["xmin"]
-    bbox_ll_y: float = extent["ymin"] 
-    bbox_ur_x: float = extent["xmax"] 
-    bbox_ur_y: float = extent["ymax"]
-    bbox_coords_epsg: int = bbox.crs
-    sql = f"""SELECT ST_AsGDALRaster(
-        ST_Transform(
-            ST_Clip(
-                rast,
-                ST_Transform(
-                    ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
-                    {hrrr_srid}
-                )
-            ),
-            {export_epsg}
-        ),
-        'GTiff'
-    ) AS loid
-    FROM public.conus_raster_catalog
-    WHERE 
-    data_var = '{var.value}'
-    AND timepoint = '{timepoint.isoformat()}'
-    AND ST_Intersects(
-        rast,
-        ST_Transform(
-            ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
-            {hrrr_srid}
-        )
-    );
-    """
-    return sql
-
-
 def point_query(
     var: HRRRVar,
-    timepoint: datetime,
+    start_timestamp: datetime,
+    end_timestamp: datetime,
     shape: Point,
     export_epsg: int = 4326, 
     hrrr_srid: int = 990099
@@ -213,72 +167,147 @@ def point_query(
     FROM public.conus_raster_catalog r
     JOIN transformed_point tp
         ON ST_Intersects(r.rast, tp.geom)
-    WHERE r.timepoint = '{timepoint.isoformat()}'
+    WHERE r.timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
     AND r.data_var = '{var.value}'
     """
-    # sql = f"""
-    # SELECT ST_Value(
-    #     r.rast,
-    #     ST_Transform(
-    #         ST_SetSRID(ST_MakePoint({point_x}, {point_y}), {input_projection_epsg}),
-    #         {hrrr_srid}
-    #     )
-    # ) AS pixel_value
-    # FROM public.conus_raster_catalog r
-    # WHERE r.timepoint = '{timepoint.isoformat()}'
-    # AND r.data_var = '{var.value}'
-    # AND ST_Intersects(
-    #     r.rast,
-    #     ST_Transform(
-    #         ST_SetSRID(ST_MakePoint({point_x}, {point_y}), {input_projection_epsg}),
-    #         {hrrr_srid}
-    #     )
-    # );
-    # """
+    return sql
+
+
+def bbox_query(
+    var: HRRRVar,
+    start_timestamp: datetime,
+    end_timestamp: datetime,
+    shape: BoundingBox,
+    export_epsg: int = 4326, 
+    hrrr_srid: int = 990099
+) -> str:
+    """
+    build query to fetch bbox from public.conus_raster_catalog query will return geotiff bytes
+    e.g.
+        cur.execute(sql)
+        geotiff_bytes = cur.fetchone()[0]
+    """
+    extent = shape.extent
+    bbox_ll_x: float = extent["xmin"]
+    bbox_ll_y: float = extent["ymin"] 
+    bbox_ur_x: float = extent["xmax"] 
+    bbox_ur_y: float = extent["ymax"]
+    bbox_coords_epsg: int = shape.crs
+    sql = f"""SELECT ST_AsGDALRaster(
+        ST_Transform(
+            ST_Clip(
+                rast,
+                ST_Transform(
+                    ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
+                    {hrrr_srid}
+                )
+            ),
+            {export_epsg}
+        ),
+        'GTiff'
+    ) AS loid
+    FROM public.conus_raster_catalog
+    WHERE 
+    data_var = '{var.value}'
+    AND timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
+    AND ST_Intersects(
+        rast,
+        ST_Transform(
+            ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
+            {hrrr_srid}
+        )
+    );
+    """
     return sql
 
 
 def state_query(
     var: HRRRVar,
-    timepoint: datetime,
+    start_timestamp: datetime,
+    end_timestamp: datetime,
     shape: CONUSState,
     export_epsg: int = 4326, 
     hrrr_srid: int = 990099
 ) -> str:
     sql = f"""
-    SELECT ST_AsGDALRaster(
-        ST_Transform(
-            ST_Union(
-                ST_Clip(r.rast, g.geom, true)
-            ),
-            {export_epsg}
-        ),
-        'GTiff',
-        ARRAY[
-            'COMPRESS=LZW',
-            'TILED=YES'
-        ]
-    ) AS geotiff
-    FROM public.conus_raster_catalog r
-    JOIN (
-        SELECT geom
-        FROM cb_2018_us_state_500k
-        WHERE stusps = '{shape.value}'
-    ) g
-    ON ST_Intersects(r.rast, g.geom)
-    WHERE
-    r.timepoint = '{timepoint.isoformat()}'
-    and r.data_var = '{var.value}';
+        SELECT
+            ST_AsGDALRaster(
+                ST_Transform(
+                    ST_Union(
+                        ST_Clip(r.rast, g.geom, true)
+                    ),
+                    {export_epsg}
+                ),
+                'GTiff',
+                ARRAY[
+                    'COMPRESS=LZW',
+                    'TILED=YES'
+                ]
+            ) AS geotiff
+        FROM public.conus_raster_catalog r
+        JOIN (
+            SELECT geom
+            FROM cb_2018_us_state_500k
+            WHERE stusps = '{shape.value}'
+        ) g
+        ON ST_Intersects(r.rast, g.geom)
+        WHERE
+            r.timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
+            AND r.data_var = '{var.value}'
+        GROUP BY r.timepoint;
     """
     return sql
 
 
-def point_value_to_da(point_value: float, var: HRRRVar, point: Point, timepoint: datetime):
+def postgis_output_data_filter(da: xr.DataArray) -> xr.DataArray:
+    """
+    remove almost zero values, and invalid fill values from postGIS data returns, per hrrr_var
+    """
+    result_da = da.copy()
+    if result_da.name in ["TMP", "PRES", "DPT", "TSOIL", "SOILW"]:
+        result_da = xr.where(result_da >= 0, result_da, np.nan)
+
+    if result_da.name == "RH":
+        result_da = xr.where((result_da >= 0) & (result_da <= 100), result_da, np.nan)   
+    
+    if result_da.name == "WDIR":
+        result_da = xr.where((result_da >= 0) & (result_da <= 360), result_da, np.nan)
+        
+    if result_da.name in ["UGRD", "VGRD", "WSPD"]:
+        result_da = xr.where(
+            (result_da >= -300) 
+            & (result_da <= 300)
+            & (result_da != 0)
+            , result_da, np.nan
+        ) # filter above 2x highest ever recorded windspeed: 150 m/s, windspeed can't be zero.
+
+    return result_da.assign_attrs(da.attrs)
+
+
+def floats_to_da(
+    results: list[tuple[float]], 
+    var: HRRRVar, 
+    point: Point, 
+    timestamps: list[datetime]
+) -> xr.DataArray:
+    """Convert DB point query results to DataArray"""
+    attrs=dict(
+        hrrr_var=var.value,
+        hrrr_level=var.level,
+        long_name=var.long_name,
+        units=var.units,
+        crs="epsg:4326",
+        download_timestamp_utc=datetime.now(timezone.utc).isoformat(),
+    )
     return xr.DataArray(
-        data=[point_value],
-        coords=dict(lat=point.lat.value, lon=point.lon.value, time=np.datetime64(timepoint.isoformat())),
+        data=[x[0] for x in results],
+        coords=dict(
+            lat=point.lat.value, 
+            lon=point.lon.value, 
+            time=timestamps,
+        ),
         dims=["time"],
-        attrs=dict(crs=4326, hrrrvar=var.value)
+        attrs=attrs,
     ).rename(var.value)
 
 
@@ -291,50 +320,30 @@ def binary_stream_to_da(binary_stream: bytes, da_name: str) -> xr.DataArray:
     return da
 
 
-
-def one_conus_var_from_db(
-    var: HRRRVar, 
-    timepoint: datetime, 
-    shape: CONUSState| BoundingBox | Point, 
-    conn: psycopg.connection,
-    export_epsg: int = 4236
-) -> xr.DataArray | None:
+def bytes_to_da(
+    results: list[tuple[bytes]],
+    var: HRRRVar,
+    timestamps: list[datetime],
+) -> xr.DataArray:
     """
-    fetch specific data from the database
-    params:
-        var: HRRR variable to fetch
-        timestamp: year, month, day and hour of data to fetch
-        shape: state, boundingbox or point to fetch
-        epsg: projection to return the data in 
-
+    Turn set of database results into a data array object
     """
-    match shape:
-        case BoundingBox():
-            sql = bbox_query(
-                var=var, timepoint=timepoint, shape=shape, export_epsg=export_epsg 
-            )
-            
-        case Point():
-            sql = point_query(
-                var=var, timepoint=timepoint, shape=shape, export_epsg=export_epsg 
-            )
-        
-        case CONUSState():
-            sql = state_query(
-                var=var, timepoint=timepoint, shape=shape, export_epsg=export_epsg 
-            )
-    
-    with conn.cursor() as cur:
-        cur.execute(sql)
-        match shape:
-            case Point():
-                point_value = cur.fetchone()[0]
-                return point_value_to_da(
-                    point_value=point_value, 
-                    var=var,
-                    point=shape,
-                    timepoint=timepoint,
-                )
-            case _:
-                geotiff_bytes = cur.fetchone()[0]
-                return binary_stream_to_da(binary_stream=geotiff_bytes, da_name=var.value)
+    logger.info(f"{len(results)=}")
+    logger.info(f"{len(results[0])=}")
+    attrs=dict(
+        hrrr_var=var.value,
+        hrrr_level=var.level,
+        long_name=var.long_name,
+        units=var.units,
+        crs="epsg:4326",
+        download_timestamp_utc=datetime.now(timezone.utc).isoformat(),
+    )
+    return postgis_output_data_filter(
+        xr.concat(
+            [binary_stream_to_da(x[0], da_name=var.value) for x in results],
+            dim=timestamps
+        )
+        .rename({'concat_dim': 'time'})
+        .sel(band=1)
+        .assign_attrs(attrs)
+    )

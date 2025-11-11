@@ -9,14 +9,17 @@ from weather_api.api.schema import Request
 from weather_api.api.engine import get_data
 from weather_api.hrrr.schema import Point, BoundingBox
 from weather_api.config import load_config
+from weather_api.s3 import s3_endpoint_client
+from weather_api.postgis import PostGISRasterInterface
 
 
 logger = logging.getLogger('uvicorn.error')
 logger.setLevel(logging.DEBUG)
 
 app = FastAPI(debug=True)
-
 config = load_config()
+postgis = PostGISRasterInterface()
+s3_client = s3_endpoint_client()
 
 
 @app.get("/")
@@ -57,7 +60,12 @@ async def root(
         case _:
             raise ValueError("Either point, bbox, or state must be provided.")
     
-    result_da = get_data(request=request, shape=shape, config=config)
+    result_da = get_data(
+        request=request, 
+        shape=shape,
+        postgis=postgis,
+        s3_client=s3_client,
+    )
 
     match output_format:
         case "netcdf":

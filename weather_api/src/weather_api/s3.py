@@ -88,6 +88,9 @@ def s3_object_name_from_filename(
 
 
 def full_s3_url(file_key: str, for_postgis: bool = False) -> str:
+    """
+    Create full s3 path for object that can optionally be read by postGIS database in db container
+    """
     endpoint_url = os.environ.get("S3_ENDPOINT_URL")
     if for_postgis:
         endpoint_url = "/vsis3"
@@ -141,7 +144,7 @@ def sanitize_data_for_serialization(ds) -> xr.Dataset:
         try:
             ds_raster.attrs[data_var] = int(ds_raster[data_var].data)
             ds_raster = ds_raster.drop_vars(data_var)
-        except IndexError:
+        except (KeyError, IndexError):
             continue
 
     return ds_raster

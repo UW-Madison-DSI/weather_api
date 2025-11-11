@@ -2,6 +2,7 @@ import numpy as np
 import xarray as xr
 
 from weather_api.hrrr.schema import HRRRVar
+from weather_api.s3 import sanitize_data_for_serialization
 
 
 def wind_speed(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.ndarray | float) -> xr.DataArray | np.ndarray | float:
@@ -47,21 +48,39 @@ def wind_direction(u: xr.DataArray | np.ndarray | float, v: xr.DataArray | np.nd
 
 def wind_speed_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
     """Calculate wind speed (m/s) from u and v components."""
-    wind_speed_da = wind_speed(u.UGRD, v.VGRD)
-    wind_speed_da.name = "WSPD"
-    wind_speed_da.attrs["units"] = "m/s"
-    wind_speed_da.attrs["long_name"] = "Wind Speed"
+    hrrr_var = "WSPD"
+    wind_speed_da = (
+        wind_speed(u.UGRD, v.VGRD)
+        .rename(hrrr_var)
+        .assign_attrs(
+            {
+                "units":"m/s",
+                "long_name": "Wind Speed",
+            }
+        )
+    )
     wind_speed_ds = xr.merge([u, wind_speed_da]).drop_vars(["UGRD"])
+    wind_speed_ds = sanitize_data_for_serialization(wind_speed_ds)
+    wind_speed_ds = wind_speed_ds.assign_attrs(wind_speed_ds.attrs | {"hrrr_var": hrrr_var})
     return wind_speed_ds
 
 
 def wind_direction_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
     """Calculate wind direction (degrees) from u and v components."""
-    wind_direction_da = wind_direction(u.UGRD, v.VGRD)
-    wind_direction_da.name = "WDIR"
-    wind_direction_da.attrs["units"] = "degrees"
-    wind_direction_da.attrs["long_name"] = "Wind Direction"
+    hrrr_var = "WDIR"
+    wind_direction_da = (
+        wind_direction(u.UGRD, v.VGRD)
+        .rename(hrrr_var)
+        .assign_attrs(
+            {
+                "units": "degrees",
+                "long_name": "Wind Direction",
+            }
+        )
+    )
     wind_direction_ds = xr.merge([u, wind_direction_da]).drop_vars(["UGRD"])
+    wind_direction_ds = sanitize_data_for_serialization(wind_direction_ds)
+    wind_direction_ds = wind_direction_ds.assign_attrs(wind_direction_ds.attrs | {"hrrr_var": hrrr_var})
     return wind_direction_ds
 
 

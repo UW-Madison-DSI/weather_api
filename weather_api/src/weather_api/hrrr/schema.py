@@ -81,12 +81,23 @@ VALID_HRRR_UNITS = {
     "WDIR": "degrees",
 }
 
+HRRR_LONG_NAMES = {
+    "PRES": "Pressyre",
+    "TMP": "Temperature",
+    "DPT": "Dew Point",
+    "RH": "Relative Humidity",
+    "UGRD": "U (Eastward) wind component",
+    "VGRD": "V (Northward) wind component",
+    "TSOIL": "Soil Temperature",
+    "SOILW": "Soil Wetness",
+    "WSPD": "Wind Speed",
+    "WDIR": "Wind Direction",
+}
+
 CALCULATED_VAR_DEPENDENT_VARS = {
     "WSPD": ["UGRD", "VGRD"],
     "WDIR": ["UGRD", "VGRD"],
 }
-
-
 
 
 type HRRRLevel = Literal["surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"]
@@ -115,6 +126,10 @@ class HRRRVar(StrEnum):
     @property
     def units(self) -> str:
         return VALID_HRRR_UNITS[self.value]
+    
+    @property
+    def long_name(self) -> str:
+        return HRRR_LONG_NAMES[self.value]
 
     @property
     def calculated(self) -> bool:

@@ -1,24 +1,31 @@
+import os
 import s3fs
+import psycopg
 import logging
+import botocore
 import numpy as np
 import xarray as xr
 import geopandas as gpd
 from pathlib import Path
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from tenacity import (
     retry, stop_after_attempt, wait_fixed, retry_if_result, 
     retry_if_exception_type
 )
 
-from weather_api.hrrr.schema import HRRRVar, CONUSState
+from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
 from weather_api.hrrr.calculated import calculate
+from weather_api.postgis import (
+    PostGISRasterInterface, 
+    point_query, bbox_query, state_query, 
+    floats_to_da, bytes_to_da 
+)
+from weather_api.s3 import full_s3_url, upload_dataset_to_s3
 
 
 logger = logging.getLogger(__name__)
 
-
-import os
-from contextlib import contextmanager
 
 @contextmanager
 def anonymous_s3fs_env():
@@ -51,33 +58,6 @@ def anonymous_s3fs_env():
             if value is not None:
                 os.environ[var] = value
 
-
-def fetch_data(
-    var: HRRRVar, 
-    timestamp: datetime, end_timestamp: datetime,
-    fs: s3fs.S3FileSystem | None = None,
-    write_to_disk: bool = True, clobber: bool = False,
-    local_hrrrzarr_cache_path: Path | None = None
-) -> xr.Dataset:
-    """
-    make required number of conus_var calls per timestamp delta.
-    """
-    hours = int((end_timestamp - timestamp).total_seconds() // (60 * 60))
-    timestamps = [timestamp + timedelta(hours=delta_hours) for delta_hours in range(hours)]
-    dses = []
-    for timestamp in timestamps:
-        dses.append(
-            conus_var(
-                var=var,
-                timestamp=timestamp,
-                fs=fs, 
-                write_to_disk=write_to_disk, 
-                clobber=clobber, 
-                local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
-            )
-        )
-    return xr.concat(dses, dim="time")
-    
 
 def conus_var(
     var: HRRRVar, 
@@ -267,3 +247,99 @@ def get_state_shape(
     if path_only:
         return filepath
     return state_shape
+
+
+def upload_missing_data_to_s3_and_db(
+    var: HRRRVar,
+    timestamps: list[datetime],
+    postgis: PostGISRasterInterface,
+    s3_client: botocore.client.BaseClient,
+) -> None:
+    """
+    For every timestamp var is not present in postGIS, download var, store in S3, register in postGIS
+    """
+    missing_timestamps = [
+        timestamp for timestamp in timestamps
+        if not postgis.check_raster_data_exists(var=var, timestamp=timestamp)
+    ]
+    for timestamp in missing_timestamps:
+        # fetch missing data from hrrr archive and calculate if necessary
+        ds = conus_var(
+            var=var, timestamp=timestamp, write_to_disk=False
+        )
+        # upload geotiff to UW s3
+        s3_file_key = upload_dataset_to_s3(ds=ds, s3_client=s3_client)
+        s3_url = full_s3_url(file_key=s3_file_key, for_postgis=True)
+        logger.info(f"{s3_url=}")
+        # register postGIS outDB geotiff
+        postgis.upload(
+            geotiff_path=s3_url, 
+            data_var=var, 
+            timepoint=timestamp,
+        )
+    
+
+def fetch_data(
+    var: HRRRVar, 
+    start_timestamp: datetime, 
+    end_timestamp: datetime,
+    shape: CONUSState| BoundingBox | Point, 
+    postgis: PostGISRasterInterface,
+    s3_client: botocore.client.BaseClient,
+    export_epsg: int = 4236
+) -> xr.DataArray:
+    """
+    fetch specific data from the database
+    params:
+        var: HRRR variable to fetch
+        timestamp: year, month, day and hour of data to fetch
+        shape: state, boundingbox or point to fetch
+        epsg: projection to return the data in 
+
+    """
+    query_params = dict(
+        var=var,
+        start_timestamp=start_timestamp, 
+        end_timestamp=end_timestamp, 
+        shape=shape, 
+        export_epsg=export_epsg 
+    )
+    logger.info(f"{query_params=}")
+    match shape:
+        case BoundingBox():
+            logger.info("BBox query selected")
+            sql = bbox_query(**query_params)
+            
+        case Point():
+            logger.info("Point query selected")
+            sql = point_query(**query_params)
+        
+        case CONUSState():
+            logger.info("State query selected")
+            sql = state_query(**query_params)
+    
+    total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
+    timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
+    upload_missing_data_to_s3_and_db(
+        var=var, timestamps=timestamps, postgis=postgis, s3_client=s3_client
+    )
+    with postgis.conn.cursor() as cur:
+        cur.execute(sql)
+        results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
+        logger.info(f"pulled {len(results)} postgis query results")
+
+    match shape:
+        case Point():
+            da = floats_to_da(
+                results=results,
+                var=var,
+                point=shape,
+                timestamps=timestamps,
+            )
+        case _:
+            da = bytes_to_da(
+                results=results,
+                var=var,
+                timestamps=timestamps,
+            )
+    return da

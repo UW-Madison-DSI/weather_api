@@ -1,19 +1,24 @@
+import logging
+import botocore
 import xarray as xr
 from datetime import datetime, timedelta
 
 from weather_api.api.schema import Request
 from weather_api.hrrr.data import fetch_data
 from weather_api.hrrr.schema import Point, BoundingBox, CONUSState
-from weather_api.hrrr.process import Subsetter
-from weather_api.config import Config
+from weather_api.postgis import PostGISRasterInterface
 
 
-def get_data(request: Request, shape: Point | BoundingBox | CONUSState, config: Config) -> xr.DataArray:
+logger = logging.getLogger(__name__)
+
+
+def start_and_end_of_request(request: Request) -> tuple[datetime, datetime]:
     """
-    Fetch and subset HRRR data based on the request and shape.
-    :param request: Request object containing parameters.
-    :param shape: Point, BoundingBox, or CONUSState object to subset.
-    :return: Subsetted xarray DataArray.
+    get start and end datetime of a request, start strictly earlier than end
+    regardless of year/month/day/hour year_end/month_end/day_end/hour_end order
+    parameters:
+    request: Request object
+    return: tuple of datetimes, start and end
     """
     start_timestamp = datetime(
         year=request.year,
@@ -30,26 +35,32 @@ def get_data(request: Request, shape: Point | BoundingBox | CONUSState, config: 
             hour=request.hour_end
         )
     else:
-        end_timestamp = start_timestamp + timedelta(hours=1)
+        end_timestamp = start_timestamp
     
     if start_timestamp > end_timestamp:
         end_timestamp, start_timestamp = start_timestamp, end_timestamp
-
-    ds = fetch_data(
-        var=request.var,
-        timestamp=start_timestamp,
-        end_timestamp=end_timestamp,
-        local_hrrrzarr_cache_path=config.local_hrrrzarr_cache_path
-    )
     
-    subsetter = Subsetter(
-        ds=ds, 
-        hrrr_proj_params_json_path=config.hrrr_proj_params_json_path, 
-        hrrr_proj_params_url=config.hrrr_proj_params_url
-    )
-    return subsetter.subset(
+    return start_timestamp, end_timestamp
+
+
+def get_data(
+        request: Request, 
+        shape: Point | BoundingBox | CONUSState, 
+        postgis: PostGISRasterInterface,
+        s3_client: botocore.client.BaseClient,
+    ) -> xr.DataArray:
+    """
+    Fetch and subset HRRR data based on the request and shape.
+    :param request: Request object containing parameters.
+    :param shape: Point, BoundingBox, or CONUSState object to subset.
+    :return: Subsetted xarray DataArray.
+    """
+    start_timestamp, end_timestamp = start_and_end_of_request(request)
+    return fetch_data(
         var=request.var,
         shape=shape,
-        state_shapefile_path=config.state_shapefile_path,
-        state_boundaries_url=config.state_boundaries_url,
+        start_timestamp=start_timestamp,
+        end_timestamp=end_timestamp,
+        postgis=postgis,
+        s3_client=s3_client
     )

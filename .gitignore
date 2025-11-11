@@ -1,16 +1,27 @@
 # data
+*.bak
+
 *.csv
 *.parquet
-*.bak
 *.nc
-*.tar
+*.json
+*.bytes
+
 *.cpg
 *.dbf
 *.prj
 *.shp
 *.shx
+
+*.tif
+
+*.tar
+
 weather_api_data/
 pgdata/
+
+# notebooks
+*.ipynb
 
 # pixi environments
 .pixi
