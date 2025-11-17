@@ -1,8 +1,6 @@
 import os
 import s3fs
-import psycopg
 import logging
-import botocore
 import numpy as np
 import xarray as xr
 import geopandas as gpd
@@ -21,7 +19,7 @@ from weather_api.postgis import (
     point_query, bbox_query, state_query, 
     floats_to_da, bytes_to_da 
 )
-from weather_api.s3 import full_s3_url, upload_dataset_to_s3
+from weather_api.s3 import S3Interface
 
 
 logger = logging.getLogger(__name__)
@@ -253,7 +251,7 @@ def upload_missing_data_to_s3_and_db(
     var: HRRRVar,
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
-    s3_client: botocore.client.BaseClient,
+    s3: S3Interface,
 ) -> None:
     """
     For every timestamp var is not present in postGIS, download var, store in S3, register in postGIS
@@ -263,15 +261,12 @@ def upload_missing_data_to_s3_and_db(
         if not postgis.check_raster_data_exists(var=var, timestamp=timestamp)
     ]
     for timestamp in missing_timestamps:
-        # fetch missing data from hrrr archive and calculate if necessary
         ds = conus_var(
-            var=var, timestamp=timestamp, write_to_disk=False
+            var=var, 
+            timestamp=timestamp, 
+            write_to_disk=False
         )
-        # upload geotiff to UW s3
-        s3_file_key = upload_dataset_to_s3(ds=ds, s3_client=s3_client)
-        s3_url = full_s3_url(file_key=s3_file_key, for_postgis=True)
-        logger.info(f"{s3_url=}")
-        # register postGIS outDB geotiff
+        s3_url = s3.upload(ds=ds)
         postgis.upload(
             geotiff_path=s3_url, 
             data_var=var, 
@@ -285,7 +280,7 @@ def fetch_data(
     end_timestamp: datetime,
     shape: CONUSState| BoundingBox | Point, 
     postgis: PostGISRasterInterface,
-    s3_client: botocore.client.BaseClient,
+    s3: S3Interface,
     export_epsg: int = 4236
 ) -> xr.DataArray:
     """
@@ -321,7 +316,7 @@ def fetch_data(
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
     upload_missing_data_to_s3_and_db(
-        var=var, timestamps=timestamps, postgis=postgis, s3_client=s3_client
+        var=var, timestamps=timestamps, postgis=postgis, s3=s3
     )
     with postgis.conn.cursor() as cur:
         cur.execute(sql)

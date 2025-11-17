@@ -1,12 +1,12 @@
 import logging
-import botocore
 import xarray as xr
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from weather_api.api.schema import Request
 from weather_api.hrrr.data import fetch_data
 from weather_api.hrrr.schema import Point, BoundingBox, CONUSState
 from weather_api.postgis import PostGISRasterInterface
+from weather_api.s3 import S3Interface
 
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def get_data(
         request: Request, 
         shape: Point | BoundingBox | CONUSState, 
         postgis: PostGISRasterInterface,
-        s3_client: botocore.client.BaseClient,
+        s3: S3Interface,
     ) -> xr.DataArray:
     """
     Fetch and subset HRRR data based on the request and shape.
@@ -62,5 +62,5 @@ def get_data(
         start_timestamp=start_timestamp,
         end_timestamp=end_timestamp,
         postgis=postgis,
-        s3_client=s3_client
+        s3=s3
     )
