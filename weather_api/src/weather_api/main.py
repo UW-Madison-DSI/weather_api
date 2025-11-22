@@ -44,13 +44,13 @@ async def root(
             if not (request.lat and request.lon):
                 raise ValueError("Request point must have lat and lon defined.")
             
-            shape = Point(lat=request.lat, lon=request.lon)
+            shape = Point(lat=request.lat, lon=request.lon, crs=4326)
         
         case "boundingbox":
             if not (request.ll_lon and request.ll_lat and request.ur_lon and request.ur_lat):
                 raise ValueError("Bounding box must have ll_lon, ll_lat, ur_lon, and ur_lat defined.")
             
-            shape = BoundingBox.from_total_bounds((request.ll_lon, request.ll_lat, request.ur_lon, request.ur_lat))
+            shape = BoundingBox.from_total_bounds((request.ll_lon, request.ll_lat, request.ur_lon, request.ur_lat), crs=4326)
             
         case "state":
             if not request.state:

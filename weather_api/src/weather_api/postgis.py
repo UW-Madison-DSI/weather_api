@@ -6,6 +6,7 @@ import subprocess
 import numpy as np
 import xarray as xr
 from pathlib import Path
+from typing import Literal
 from rasterio.io import MemoryFile
 from datetime import datetime, timezone
 
@@ -17,11 +18,11 @@ logger = logging.getLogger(__name__)
 
 class ConnectionString:
     def __init__(self, 
-        postgres_host: str = "localhost", 
+        postgres_host: Literal['postgis', 'localhost'] = "postgis",
         postgres_port: str | int = 5432, 
         postgres_user: str | None = None, 
         postgres_password:str | None = None, 
-        postgres_db: str | None = None
+        postgres_db: str | None = None,
     ) -> None:
         if not postgres_user:
             postgres_user = os.environ.get("POSTGRES_USER")
@@ -58,6 +59,7 @@ class PostGISRasterInterface:
         schema_name: str = "public", 
         table_name: str = "conus_raster_catalog",
         filename_column_name: str = "source_file",
+        postgres_host: Literal['postgis', 'localhost'] = 'postgis',
     ) -> None:
         """
         parameters:
@@ -68,7 +70,7 @@ class PostGISRasterInterface:
         table_name: name of table to upload to in the postgis DB
         """
         if not connection_string:
-            connection_string = ConnectionString()
+            connection_string = ConnectionString(postgres_host=postgres_host)
         self.postgres_connection_string = connection_string.string()
         self.conn = psycopg.connect(connection_string.string())
         self.tile = tile
@@ -79,8 +81,12 @@ class PostGISRasterInterface:
         self.raster_table = f"{schema_name}.{table_name}"
         self.filename_column_name = filename_column_name
     
-    def _command(self, raster_path: Path | str, raster2pgql_flags: list[str] | None = None) -> str:
-        """raster2pgsql command to create entry in raster table in postGIS pointing to geotif outside DB"""
+    def _raster2pgsql_command(self, raster_path: Path | str, raster2pgql_flags: list[str] | None = None) -> str:
+        """
+        raster2pgsql command to create entry in raster table in postGIS pointing to geotif outside DB
+        raster_path: url/path to geotiff to register as outdb geotiff. path must be reachable by the DB from the DB container.
+        s3 urls should be formatted "/vsis/<s3_storage_url>/<bucket_name>/<key>"
+        """
         if not raster2pgql_flags:
             raster2pgql_flags=[
                 "Y 50", # copy not update
@@ -126,9 +132,9 @@ class PostGISRasterInterface:
         upload outDB raster path to DB (i.e. from S3) and include data var and timing information about the data
         https://postgis.net/docs/using_raster_dataman.html
         """
-        cmd = self._command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
+        cmd = self._raster2pgsql_command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
         file_name = Path(geotiff_path).name
-        logger.info(f"running raster2pgsql with: {cmd}")
+        logger.info(f"running raster2pgsql with (db connection string redacted): {cmd.split("|")[0]}")
         output = subprocess.run(cmd, capture_output=True, text=True, shell=True)
         logger.info(f"raster2pgsql output: {output}")
         if output.returncode != 0:
@@ -141,8 +147,12 @@ class PostGISRasterInterface:
             data_var = '{data_var.value}' 
         WHERE source_file = '{file_name}';"""
         with self.conn.cursor() as cur:
-            cur.execute(update_raster_table_values)
-            self.conn.commit()
+            try:
+                cur.execute(update_raster_table_values)
+                self.conn.commit()
+            except Exception as e:
+                logger.error("rolling back - raster upload to postGIS failed: {e}")
+                self.conn.rollback()
 
 
 def point_query(

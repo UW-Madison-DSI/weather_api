@@ -3,7 +3,7 @@ authors = [{name = "Iain McConnell", email = "ilmcconnell@github.id"}]
 dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4"]
 description = "Download HRRR data from AWS S3, reformat to GeoTIFF, index in PostGIS, serve via API endpoint"
 name = "weather_api"
-requires-python = ">= 3.10"
+requires-python = ">= 3.13"
 version = "0.1.0"
 
 [project.optional-dependencies]
@@ -15,7 +15,11 @@ requires = ["hatchling"]
 
 [tool.hatchling.build.targets.sdist]
 ignore-vcs = false
-include = ["src/weather_api", "tests", "pyproject.toml", "README.md", "LICENSE", "example.env", "pixi.lock"]
+include = ["src/weather_api", "pyproject.toml", "pixi.lock", "README.md", "LICENSE"]
+
+[tool.hatchling.build.targets.wheel]
+packages = ["src/weather_api"]
+
 
 [tool.pixi.project]
 channels = ["conda-forge"]

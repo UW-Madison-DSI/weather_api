@@ -254,7 +254,11 @@ def upload_missing_data_to_s3_and_db(
     s3: S3Interface,
 ) -> None:
     """
-    For every timestamp var is not present in postGIS, download var, store in S3, register in postGIS
+    For var and list timestamps check if var is present in postGIS, if not present: 
+        1. download var 
+        2. store in S3
+        3. register in postGIS
+    return: None
     """
     missing_timestamps = [
         timestamp for timestamp in timestamps
@@ -267,6 +271,9 @@ def upload_missing_data_to_s3_and_db(
             write_to_disk=False
         )
         s3_url = s3.upload(ds=ds)
+        if not s3_url:
+            logger.error(f"skipping, failed s3 data upload for: {var=} {timestamp=}")
+            continue
         postgis.upload(
             geotiff_path=s3_url, 
             data_var=var, 

@@ -2,12 +2,14 @@ import os
 import boto3
 import logging
 import botocore
+import traceback
 import rioxarray  # necessary for .rio.to_raster()
 import xarray as xr
 from io import BytesIO
 from pathlib import Path
 from datetime import datetime
 from dotenv import load_dotenv
+from botocore.config import Config as BotoCoreConfig
 from rasterio.io import MemoryFile
 from botocore.exceptions import ClientError
 
@@ -98,10 +100,26 @@ def s3_endpoint_client(
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
+    )   
+    
+    # handle the string "FALSE" / "False" explicitly
+    use_virtual_host = os.environ.get("AWS_VIRTUAL_HOSTING", "False").upper() == "TRUE"
+    
+    # If virtual hosting is FALSE, we force 'path' style.
+    s3_config = BotoCoreConfig(
+        s3={'addressing_style': 'virtual' if use_virtual_host else 'path'},
+        signature_version='s3v4' # Good practice for non-AWS S3
     )
+
+    session = boto3.Session(
+        aws_access_key_id=s3_access_key,
+        aws_secret_access_key=s3_secret,
+    )
+    
     return session.client(
         "s3",
-        endpoint_url=s3_endpoint_url
+        endpoint_url=s3_endpoint_url,
+        config=s3_config
     )
 
 
@@ -135,23 +153,49 @@ def upload_dataset_to_s3(
     if not bucket_name:
         bucket_name = os.environ.get("S3_BUCKET_NAME")
 
+    logger.error(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
+
     ds_raster = sanitize_data_for_serialization(ds=ds)
     with BytesIO() as buffer:
         ds_raster.rio.to_raster(
             buffer, 
             driver="GTiff",
         )
+        buffer_size = buffer.tell()
         buffer.seek(0)
         try:
+            creds = {
+                x: os.environ.get(x) 
+                for x in [
+                    # "AWS_ACCESS_KEY_ID", 
+                    # "AWS_SECRET_ACCESS_KEY",
+                    "AWS_S3_ENDPOINT",
+                    "AWS_DEFAULT_REGION",
+                    "AWS_VIRTUAL_HOSTING",
+                    "S3_BUCKET_NAME",
+                ]
+            }
+            logger.error(f"{creds=}")
             object_name = s3_object_name(var=var, timestamp=timestamp)
-            _ = s3_client.put_object(Bucket=bucket_name, Key=object_name, Body=buffer)
+            logger.info(f"{object_name=}")
+            
+            buckets_response = s3_client.list_buckets()
+            buckets_list = [bucket["Name"] for bucket in buckets_response["Buckets"]]
+            logger.error(f"{buckets_list=}")
+            
+            _ = s3_client.put_object(
+                Bucket=bucket_name, 
+                Key=object_name, 
+                Body=buffer,
+                ContentLength=buffer_size,
+            )
             if full_url:
                 return full_s3_url(object_name, for_postgis=for_postgis)
             else:
                 return object_name
         
         except Exception as e:
-            logger.warning(f"s3 data upload failed for {timestamp} {var.value}: {e}")
+            logger.warning(f"s3 data upload failed for {timestamp} {var.value}: {e} {traceback.format_exc()}")
             return None
 
 
