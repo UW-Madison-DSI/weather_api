@@ -7,8 +7,6 @@ services:
     restart: unless-stopped
     env_file:
         - .env
-    ports:
-      - "5432:5432"
     volumes:
       - ${LOCAL_DATABASE_FOLDER}:/var/lib/postgresql/data
     healthcheck:
@@ -17,13 +15,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    networks:
+      - backend
 
   weatherapi:
     build:
       context: ./weather_api/
       dockerfile: Dockerfile
-    ports:
-      - "8000:80"
     env_file:
       - .env
     depends_on:
@@ -31,25 +29,20 @@ services:
         condition: service_healthy
     volumes:
       - ./weather_api_data:/code/weather_api_data
-    # labels:
-    #   - "traefik.enable=true"
-
-    #   # Make sure ...app_name.xxx below matches your `app_name` above
-    #   - "traefik.http.routers.weatherapi.rule=Host(`test.services.dsi.wisc.edu`)"  
-    #   - "traefik.http.routers.weatherapi.entrypoints=websecure"
-    #   - "traefik.http.routers.weatherapi.tls=true"
-    #   - "traefik.http.routers.weatherapi.tls.certresolver=myresolver"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.weatherapi.rule=Host(`test.services.dsi.wisc.edu`)"
+      - "traefik.http.routers.weatherapi.entrypoints=websecure"
+      - "traefik.http.routers.weatherapi.tls=true"
+      - "traefik.http.routers.weatherapi.tls.certresolver=myresolver"
+      - "traefik.http.services.weatherapi.loadbalancer.server.port=8000" 
       
-    #   # If you use more than one network, you need to specify the network where Traefik is running
-    #   # You can safely skip it if you only use one network
-    #   # - "traefik.docker.network=traefik_network"  
-    # networks:
-    #   - traefik_network
+    networks:
+      - traefik_network
+      - backend
 
 networks:
   traefik_network:
     external: true
-
-volumes:
-  pgdata:
-    driver: local
+  backend:
+    driver: bridge
