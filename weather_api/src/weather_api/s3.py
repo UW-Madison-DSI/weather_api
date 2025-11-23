@@ -161,7 +161,6 @@ def upload_dataset_to_s3(
             buffer, 
             driver="GTiff",
         )
-        buffer_size = buffer.tell()
         buffer.seek(0)
         try:
             creds = {
@@ -183,12 +182,7 @@ def upload_dataset_to_s3(
             buckets_list = [bucket["Name"] for bucket in buckets_response["Buckets"]]
             logger.error(f"{buckets_list=}")
             
-            _ = s3_client.put_object(
-                Bucket=bucket_name, 
-                Key=object_name, 
-                Body=buffer,
-                ContentLength=buffer_size,
-            )
+            _ = s3_client.upload_fileobj(buffer, bucket_name, object_name)
             if full_url:
                 return full_s3_url(object_name, for_postgis=for_postgis)
             else:
