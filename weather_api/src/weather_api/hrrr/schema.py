@@ -82,7 +82,7 @@ VALID_HRRR_UNITS = {
 }
 
 HRRR_LONG_NAMES = {
-    "PRES": "Pressyre",
+    "PRES": "Pressure",
     "TMP": "Temperature",
     "DPT": "Dew Point",
     "RH": "Relative Humidity",
