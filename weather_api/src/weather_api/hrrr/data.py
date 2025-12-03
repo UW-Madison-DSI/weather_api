@@ -252,7 +252,7 @@ def upload_missing_data_to_s3_and_db(
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
     s3: S3Interface,
-) -> None:
+) -> list[str]:
     """
     For var and list timestamps check if var is present in postGIS, if not present: 
         1. download var 
@@ -262,8 +262,9 @@ def upload_missing_data_to_s3_and_db(
     """
     missing_timestamps = [
         timestamp for timestamp in timestamps
-        if not postgis.check_raster_data_exists(var=var, timestamp=timestamp)
+        if not postgis.raster_data_exists(var=var, timestamp=timestamp)
     ]
+    missing_files_uploaded_to_s3 = []
     for timestamp in missing_timestamps:
         ds = conus_var(
             var=var, 
@@ -274,7 +275,7 @@ def upload_missing_data_to_s3_and_db(
         if not s3_url:
             logger.error(f"skipping, failed s3 data upload for: {var=} {timestamp=}")
             continue
-        postgis.upload(
+        postgis.register_raster(
             geotiff_path=s3_url, 
             data_var=var, 
             timepoint=timestamp,
@@ -289,7 +290,7 @@ def fetch_data(
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     export_epsg: int = 4236
-) -> xr.DataArray:
+) -> xr.DataArray | None:
     """
     fetch specific data from the database
     params:
@@ -299,49 +300,14 @@ def fetch_data(
         epsg: projection to return the data in 
 
     """
-    query_params = dict(
-        var=var,
-        start_timestamp=start_timestamp, 
-        end_timestamp=end_timestamp, 
-        shape=shape, 
-        export_epsg=export_epsg 
-    )
-    logger.info(f"{query_params=}")
-    match shape:
-        case BoundingBox():
-            logger.info("BBox query selected")
-            sql = bbox_query(**query_params)
-            
-        case Point():
-            logger.info("Point query selected")
-            sql = point_query(**query_params)
-        
-        case CONUSState():
-            logger.info("State query selected")
-            sql = state_query(**query_params)
-    
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
     upload_missing_data_to_s3_and_db(
         var=var, timestamps=timestamps, postgis=postgis, s3=s3
     )
-    with postgis.conn.cursor() as cur:
-        cur.execute(sql)
-        results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
-        logger.info(f"pulled {len(results)} postgis query results")
-
-    match shape:
-        case Point():
-            da = floats_to_da(
-                results=results,
-                var=var,
-                point=shape,
-                timestamps=timestamps,
-            )
-        case _:
-            da = bytes_to_da(
-                results=results,
-                var=var,
-                timestamps=timestamps,
-            )
-    return da
+    return postgis.fetch(
+        var=var,
+        timestamps=timestamps,
+        shape=shape, 
+        export_epsg=export_epsg
+    )

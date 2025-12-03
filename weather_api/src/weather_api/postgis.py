@@ -72,7 +72,6 @@ class PostGISRasterInterface:
         if not connection_string:
             connection_string = ConnectionString(postgres_host=postgres_host)
         self.postgres_connection_string = connection_string.string()
-        self.conn = psycopg.connect(connection_string.string())
         self.tile = tile
         self.tile_size = f"{self.tile}x{self.tile}"
         self.srid = srid
@@ -98,18 +97,29 @@ class PostGISRasterInterface:
         flags_str = " -" +" -".join(raster2pgql_flags)
         return f'raster2pgsql -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | psql -d {self.postgres_connection_string}'
     
-    def check_raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
+    def raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
         check_exists_query = f"""
             SELECT COUNT(1)
             FROM public.conus_raster_catalog
             WHERE 
             data_var = '{var.value}'
-            AND timepoint = '{timestamp.isoformat()}'
+            AND timepoint = '{timestamp.isoformat()}';
         """
-        with self.conn.cursor() as cur:
-            cur.execute(check_exists_query)
-            result = cur.fetchone()
+        logger.info(f'{check_exists_query=}')
         
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(check_exists_query)
+                    result = cur.fetchone()
+                    conn.commit()
+
+                except psycopg.Error as e:
+                    conn.rollback()
+                    logger.warning(f"db query error, rolled back. Error: {e}")
+                    return False
+
+        logger.info(f'check_exists_query {result=}')
         try:
             data_exists = result[0]
             if data_exists:
@@ -119,10 +129,11 @@ class PostGISRasterInterface:
 
         except IndexError:
             data_exists = False
-        
+        logger.info(f"{data_exists=}")
         return data_exists
         
-    def upload(self, 
+    def register_raster(
+        self, 
         geotiff_path: Path | str, 
         data_var: HRRRVar, 
         timepoint: datetime, 
@@ -135,24 +146,88 @@ class PostGISRasterInterface:
         cmd = self._raster2pgsql_command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
         file_name = Path(geotiff_path).name
         logger.info(f"running raster2pgsql with (db connection string redacted): {cmd.split("|")[0]}")
-        output = subprocess.run(cmd, capture_output=True, text=True, shell=True)
-        logger.info(f"raster2pgsql output: {output}")
-        if output.returncode != 0:
-            logger.warning(f"file not uploaded to DB: {output.stderr}")
+        completed_process = subprocess.run(cmd, capture_output=True, text=True, shell=True)
+        logger.info(f"raster2pgsql stdout: {completed_process.stdout.strip()}")
+        logger.info(f"raster2pgsql stderr: {completed_process.stderr.strip()}")
+        logger.info(f"raster2pgsql returncode: {completed_process.returncode}")
+        if completed_process.returncode != 0:
+            logger.error(f"file not uploaded to DB: {completed_process.returncode=} {completed_process.stdout.strip()=} {completed_process.stderr.strip()=}")
             return None
 
-        update_raster_table_values = f"""
+        update_raster_table_values_sql = f"""
         UPDATE {self.schema_name}.{self.table_name} 
         SET timepoint = '{timepoint.isoformat()}', 
             data_var = '{data_var.value}' 
         WHERE source_file = '{file_name}';"""
-        with self.conn.cursor() as cur:
-            try:
-                cur.execute(update_raster_table_values)
-                self.conn.commit()
-            except Exception as e:
-                logger.error("rolling back - raster upload to postGIS failed: {e}")
-                self.conn.rollback()
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(update_raster_table_values_sql)
+                    conn.commit()
+                    logger.error(f"uploaded to s3: {geotiff_path} ")
+                except Exception as e:
+                    logger.error("rolling back - raster upload to postGIS failed: {e}")
+                    conn.rollback()
+
+    def fetch(
+        self,
+        var: HRRRVar,
+        timestamps: list[datetime], 
+        shape: CONUSState | BoundingBox | Point, 
+        export_epsg: int,
+    ) -> xr.DataArray | None:
+        """query DB and return data array for given params"""
+        
+        query_params = dict(
+            var=var,
+            start_timestamp=timestamps[0], 
+            end_timestamp=timestamps[-1], 
+            shape=shape, 
+            export_epsg=export_epsg,
+        )
+
+        logger.info(f"{query_params=}")
+        match shape:
+            case BoundingBox():
+                logger.info("BBox query selected")
+                sql = bbox_query(**query_params)
+                
+            case Point():
+                logger.info("Point query selected")
+                sql = point_query(**query_params)
+            
+            case CONUSState():
+                logger.info("State query selected")
+                sql = state_query(**query_params)
+
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(sql)
+                    results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
+                    logger.info(f"pulled {len(results)} postgis query results")
+                    conn.commit()
+                
+                except psycopg.Error as e:
+                    conn.rollback()
+                    logger.error(f"SQL errror, transaction rolled back: {e}")
+                    return None
+
+        match shape:
+            case Point():
+                da = floats_to_da(
+                    results=results,
+                    var=var,
+                    point=shape,
+                    timestamps=timestamps,
+                )
+            case _:
+                da = bytes_to_da(
+                    results=results,
+                    var=var,
+                    timestamps=timestamps,
+                )
+        return da
 
 
 def point_query(
@@ -178,7 +253,7 @@ def point_query(
     JOIN transformed_point tp
         ON ST_Intersects(r.rast, tp.geom)
     WHERE r.timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
-    AND r.data_var = '{var.value}'
+    AND r.data_var = '{var.value}';
     """
     return sql
 

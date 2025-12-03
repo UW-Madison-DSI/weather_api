@@ -1,9 +1,10 @@
-from fastapi import FastAPI, Query, HTTPException
-from fastapi.responses import Response
-import rioxarray  # required for GeoTIFF support
+import os
 import logging
-from typing import Annotated, Literal
+import rioxarray  # required for .rio.to_raster GeoTIFF support
 from io import BytesIO
+from typing import Annotated, Literal
+from fastapi.responses import Response
+from fastapi import FastAPI, Query, HTTPException
 
 from weather_api.api.schema import Request
 from weather_api.api.engine import get_data
@@ -13,10 +14,13 @@ from weather_api.s3 import S3Interface
 from weather_api.postgis import PostGISRasterInterface
 
 
-logger = logging.getLogger('uvicorn.error')
-logger.setLevel(logging.DEBUG)
-
-app = FastAPI(debug=True)
+app = FastAPI()
+log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))
+logging.basicConfig(
+    level=log_level,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
 config = load_config()
 postgis = PostGISRasterInterface()
 s3 = S3Interface()
@@ -31,7 +35,7 @@ async def read_root():
 async def root(
     request: Annotated[Request, Query()],
     request_type: Literal["point", "boundingbox", "state"],
-    output_format: Literal["netcdf", "geotiff", "json"],
+    output_format: Literal["json", "netcdf", "geotiff"],
 ) -> bytes | dict:
     """
     Fetch HRRR data for a given request type and output format.
@@ -67,6 +71,9 @@ async def root(
         s3=s3,
     )
 
+    if result_da is None:
+        return "No Data."
+    
     match output_format:
         case "netcdf":
             nc_bytes = result_da.to_netcdf()

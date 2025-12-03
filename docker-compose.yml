@@ -22,6 +22,8 @@ services:
     build:
       context: ./weather_api/
       dockerfile: Dockerfile
+    container_name: weather_api_interface
+    restart: unless-stopped
     env_file:
       - .env
     depends_on:
@@ -39,8 +41,8 @@ services:
       - "traefik.docker.network=traefik_network"
 
     networks:
-      - traefik_network
-      - backend
+     - traefik_network
+     - backend
 
 networks:
   traefik_network:
