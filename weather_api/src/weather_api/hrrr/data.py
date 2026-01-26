@@ -14,11 +14,7 @@ from tenacity import (
 
 from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
 from weather_api.hrrr.calculated import calculate
-from weather_api.postgis import (
-    PostGISRasterInterface, 
-    point_query, bbox_query, state_query, 
-    floats_to_da, bytes_to_da 
-)
+from weather_api.postgis import PostGISRasterInterface
 from weather_api.s3 import S3Interface
 
 
