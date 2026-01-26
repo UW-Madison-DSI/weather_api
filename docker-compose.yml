@@ -29,8 +29,6 @@ services:
     depends_on:
       postgis:
         condition: service_healthy
-    volumes:
-      - ./weather_api_data:/code/weather_api_data
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.weatherapi.rule=Host(`weatherapi.services.dsi.wisc.edu`)"
@@ -39,7 +37,6 @@ services:
       - "traefik.http.routers.weatherapi.tls.certresolver=myresolver"
       - "traefik.http.services.weatherapi.loadbalancer.server.port=80"
       - "traefik.docker.network=traefik_network"
-
     networks:
      - traefik_network
      - backend
