@@ -1,6 +1,10 @@
 import os
+import hashlib
 import logging
-from fastapi import FastAPI, Query
+from fastapi import (
+    FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
+)
+from fastapi.security import APIKeyHeader
 from typing import Annotated, Literal
 
 from weather_api.s3 import S3Interface
@@ -12,6 +16,8 @@ from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 app = FastAPI()
 
+
+
 log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
 logging.basicConfig(
     level=log_level,
@@ -21,19 +27,39 @@ logger = logging.getLogger(__name__)
 postgis = PostGISRasterInterface()
 s3 = S3Interface()
 
-
-@app.get("/")
-def read_root():
-    return {"HRRR_API": "Welcome, this is the HRRR API. Use /docs for documentation."}
+API_KEY_NAME = "X-API-Key"
+api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
 
 
-@app.get("/api/v1/hrrr/point/{output_format}/")
+def verify_hashed_key(provided_key: str) -> bool:
+    """
+    Check if SHA-256 hash of provided key exists in "DB"
+    """
+    provided_hash = hashlib.sha256(provided_key.encode()).hexdigest()
+    authorized_hashes = ["5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"]
+    return provided_hash in authorized_hashes
+
+
+def get_api_key(api_key: str = Security(api_key_header)) -> str | None:
+    """api_key is valid and returned, or raise HTTPException"""
+    if verify_hashed_key(api_key):
+        return api_key
+    raise HTTPException(status_code=403, detail="Unauthorized: Invalid API Key")
+
+
+protected_router = APIRouter(
+    prefix="/api/v1/hrrr",
+    dependencies=[Depends(get_api_key)]
+)
+
+
+@protected_router.get("/point/{output_format}/")
 def point(
     request: Annotated[PointRequest, Query()],
     output_format: Literal["json", "netcdf"],
 ) -> bytes | dict:
     """
-    Fetch HRRR data for a given request type and output format.
+    Fetch HRRR data for a defined point and time-range in the contiguous US.
     """
     return get_data(
         request=request, 
@@ -43,13 +69,13 @@ def point(
     )
 
 
-@app.get("/api/v1/hrrr/boundingbox/{output_format}/")
+@protected_router.get("/boundingbox/{output_format}/")
 def boundingbox(
     request: Annotated[BBoxRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
 ) -> bytes | dict:
     """
-    Fetch HRRR data for a given request type and output format.
+    Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
     """
     return get_data(
         request=request, 
@@ -59,13 +85,13 @@ def boundingbox(
     )
 
 
-@app.get("/api/v1/hrrr/state/{output_format}/")
+@protected_router.get("/state/{output_format}/")
 def state(
     request: Annotated[StateRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
 ) -> bytes | dict:
     """
-    Fetch HRRR data for a given request type and output format.
+    Fetch HRRR data for a particular State and time-range in the contiguous US.
     """
     return get_data(
         request=request, 
@@ -73,3 +99,12 @@ def state(
         s3=s3,
         output_format=output_format
     )
+
+app.include_router(protected_router)
+
+@app.get("/")
+def read_root():
+    return {
+        "status": "public acces",
+        "message": "Welcome to the HRRR API. Use /docs for documentation."
+    }
