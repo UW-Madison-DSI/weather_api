@@ -1,101 +1,143 @@
 from __future__ import annotations
-from typing import Annotated
+
+import os
+import logging
+import pandas as pd
+from pathlib import Path
 from fastapi import Query
-import pydantic
-from pydantic import BaseModel
 from datetime import datetime
+from typing import Annotated, Optional
+from pydantic import BaseModel, Field, model_validator
 
-from weather_api.hrrr.schema import HRRRVar, CONUSState, Latitude, Longitude, Point
-
-
-CONUS_EXTENT = {
-    "lon_min": -125,
-    "lon_max": -67,
-    "lat_min": 24,
-    "lat_max": 50,
-}
+from weather_api.config import load_config
+from weather_api.hrrr.schema import HRRRVar, CONUSState
 
 
-class CONUSLatitude(BaseModel):
-    """
-    represent CONUS EPSG:4326/WGS84 latitude values
-    """
-    value: float
+logger = logging.getLogger(__name__)
+
+class EPSGBounds:
+    def __init__(self, csv_path: Path | None = None, delimiter: str = "|") -> None:
+        if not csv_path:
+            csv_path = os.environ.get("EPSG_DEFINITIONS_CSV_PATH")
+        self.df = pd.read_csv(csv_path, delimiter=delimiter)
+
+    def lookup_epsg_code(self, epsg_code: int) -> dict[str, float]:
+        """return dict of epsg_code/CONUS intersection bounding box extremes"""
+        if epsg_code not in self.df["auth_srid"].tolist():
+            raise ValueError(f"{epsg_code} is an unsupported projection")
+
+        bounds_cols = ["min_lon", "min_lat", "max_lon", "max_lat"]
+        return self.df[self.df["auth_srid"]==epsg_code][bounds_cols].reset_index(drop=True).to_dict(orient='records')[0]
     
-    @pydantic.field_validator("value")
-    @classmethod
-    def lat_range(cls, v: float) -> float:
-        if not CONUS_EXTENT["lat_min"] <= v <= CONUS_EXTENT["lat_max"]:
-            raise ValueError(f"latitude must be within the range of {CONUS_EXTENT['lat_min']} to {CONUS_EXTENT['lat_max']}")
-        return v
+    def min_max_lon_lat(self, epsg_code: int) -> tuple[float, float, float, float]:
+        """return min_lon, max_lon, min_lat, max_lat"""
+        bounds = self.lookup_epsg_code(epsg_code=epsg_code)
+        return bounds["min_lon"], bounds["max_lon"], bounds["min_lat"], bounds["max_lat"], 
 
 
-class CONUSLongitude(BaseModel):
-    """
-    represent CONUS EPSG:4326/WGS84 longitude values
-    """
-    value: float
-    
-    @pydantic.field_validator("value")
-    @classmethod
-    def lon_range(cls, v: float) -> float:
-        if not CONUS_EXTENT["lon_min"] <= v <= CONUS_EXTENT["lon_max"]:
-            raise ValueError(f"longitude must be within the range of {CONUS_EXTENT['lon_min']} to {CONUS_EXTENT['lon_max']}")
-        return v
+CONFIG = load_config()
+EPSG_BOUNDS = EPSGBounds(CONFIG.epsg_definitions_csv_path)
 
 
 class CONUSPoint(BaseModel):
     """
     represent CONUS EPSG:4326/WGS84 point values
     """
-    lat: CONUSLatitude
-    lon: CONUSLongitude
+    lat: float
+    lon: float
+    crs: int
 
 
 class CONUSBoundingBox(BaseModel):
     """
     represent CONUS EPSG:4326/WGS84 bounding box values
     """
-    ll_lon: CONUSLongitude
-    ll_lat: CONUSLatitude
-    ur_lon: CONUSLongitude
-    ur_lat: CONUSLatitude
+    ll_lon: float
+    ll_lat: float
+    ur_lon: float
+    ur_lat: float
+    crs: int
 
 
-class Request(BaseModel):
+def minimum_hrrr_zarr_data_date() -> datetime:
+    return datetime(2016,8,23,14)
+
+DATETIME_FIELD_KWARGS = dict(
+    gt=minimum_hrrr_zarr_data_date(), 
+    lt=datetime.now(),
+    description=f"Must be between {minimum_hrrr_zarr_data_date()} and {datetime.now()}."
+)
+
+class BaseRequest(BaseModel):
     var: HRRRVar
-    year: Annotated[int, Query(ge=2014, le=datetime.now().year)]
-    month: Annotated[int, Query(ge=1, le=12)]
-    day: Annotated[int, Query(ge=1, le=31)]
-    hour: Annotated[int, Query(ge=0, le=23)]
-    year_end: Annotated[int | None, Query(ge=2014, le=datetime.now().year)] = None
-    month_end: Annotated[int | None, Query(ge=1, le=12)] = None
-    day_end: Annotated[int | None, Query(ge=1, le=31)] = None
-    hour_end: Annotated[int | None, Query(ge=0, le=23)] = None
-    lat: Annotated[float | None, Query(ge=24, le=50)] = None
-    lon: Annotated[float | None, Query(ge=-125, le=-67)] = None
-    ll_lon: Annotated[float | None, Query(ge=-125, le=-67)] = None
-    ll_lat: Annotated[float | None, Query(ge=24, le=50)] = None
-    ur_lon: Annotated[float | None, Query(ge=-125, le=-67)] = None
-    ur_lat: Annotated[float | None, Query(ge=24, le=50)] = None
-    state: CONUSState | None = None
+    timestamp: Annotated[datetime, Field(..., **DATETIME_FIELD_KWARGS)]
+    timestamp_end: Annotated[Optional[datetime], Field(default=None, **DATETIME_FIELD_KWARGS)]
+    epsg: Annotated[int, Field(default=4326, description=f"EPSG code for input coordinate(s) spatial reference system, results will be returned in the same.")]
 
-    # def shape(self) -> CONUSPoint | CONUSBoundingBox | CONUSState:
-    #     """
-    #     Create a shape based on the request parameters.
-    #     :return: Point, BoundingBox, or CONUSState object.
-    #     """
-    #     if self.lat is not None and self.lon is not None:
-    #         return Point(lat=Latitude(value=self.lat), lon=Longitude(value=self.lon))
-    #     elif self.ll_lon is not None and self.ll_lat is not None and self.ur_lon is not None and self.ur_lat is not None:
-    #         return CONUSBoundingBox(
-    #             ll_lon=Longitude(value=self.ll_lon),
-    #             ll_lat=Latitude(value=self.ll_lat),
-    #             ur_lon=Longitude(value=self.ur_lon),
-    #             ur_lat=Latitude(value=self.ur_lat)
-    #         )
-    #     elif self.state is not None:
-    #         return self.state
-    #     else:
-    #         raise ValueError("Either lat/lon or bounding box coordinates must be provided.")
+    @model_validator(mode='after')
+    def ensure_datetime_end_is_last(self) -> BaseRequest:
+        if not self.timestamp_end:
+            self.timestamp_end = self.timestamp
 
+        if self.timestamp > self.timestamp_end:
+            self.timestamp_end, self.timestamp = self.timestamp, self.timestamp_end
+    
+        return self
+
+
+class PointRequest(BaseRequest):
+    lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+    lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+
+    def shape(self) -> CONUSPoint:
+        """get shape object"""
+        return CONUSPoint(
+            lat=self.lat, 
+            lon=self.lon, 
+            crs=self.epsg
+        )
+
+    @model_validator(mode='after')
+    def validate_projection_conus_bounds(self) -> PointRequest:
+        min_lon, max_lon, min_lat, max_lat = EPSG_BOUNDS.min_max_lon_lat(self.epsg)
+        if not min_lon < self.lon < max_lon:
+            raise ValueError(f"{self.lon} is outside EPSG {self.epsg} bounds {min_lon}, {max_lon}")
+        if not min_lat < self.lat < max_lat:
+            raise ValueError(f"{self.lat} is outside EPSG {self.epsg} bounds {min_lat}, {max_lat}")
+        return self    
+
+
+class BBoxRequest(BaseRequest):
+    ll_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+    ll_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+    ur_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+    ur_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+
+    def shape(self) -> CONUSBoundingBox:
+        """get shape object"""
+        return CONUSBoundingBox(
+            ll_lon=self.ll_lon,
+            ll_lat=self.ll_lat,
+            ur_lon=self.ur_lon,
+            ur_lat=self.ur_lat,
+            crs=self.epsg
+        )
+    
+    @model_validator(mode='after')
+    def validate_projection_conus_bounds(self) -> PointRequest:
+        min_lon, max_lon, min_lat, max_lat = EPSG_BOUNDS.min_max_lon_lat(self.epsg)
+        for this_lon in [self.ll_lon, self.ur_lon]:
+            if not min_lon < this_lon < max_lon:
+                raise ValueError(f"{this_lon} is outside EPSG {self.epsg} bounds {min_lon}, {max_lon}")
+        for this_lat in [self.ll_lat, self.ur_lat]:
+            if not min_lat < this_lat < max_lat:
+                raise ValueError(f"{this_lat} is outside EPSG {self.epsg} bounds {min_lat}, {max_lat}")
+        return self    
+
+
+class StateRequest(BaseRequest):
+    state: CONUSState
+
+    def shape(self) -> CONUSState:
+        """get shape object"""
+        return CONUSState(self.state)

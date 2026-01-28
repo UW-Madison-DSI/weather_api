@@ -260,17 +260,29 @@ def upload_missing_data_to_s3_and_db(
         timestamp for timestamp in timestamps
         if not postgis.raster_data_exists(var=var, timestamp=timestamp)
     ]
-    missing_files_uploaded_to_s3 = []
+    missing_files_downloaded_from_hrrrzarr = {}
     for timestamp in missing_timestamps:
-        ds = conus_var(
-            var=var, 
-            timestamp=timestamp, 
-            write_to_disk=False
-        )
+        try:
+            missing_files_downloaded_from_hrrrzarr[timestamp] = conus_var(
+                var=var, 
+                timestamp=timestamp, 
+                write_to_disk=False
+            )
+        except Exception as e:
+            logger.error(f"failed to download {var} data for {timestamp} from HRRR zarr")
+
+    missing_files_uploaded_to_s3 = {}
+    for timestamp, ds in missing_files_downloaded_from_hrrrzarr.items():
         s3_url = s3.upload(ds=ds)
-        if not s3_url:
+        if s3_url:
+            missing_files_uploaded_to_s3[timestamp] = s3_url
+
+        else:
             logger.error(f"skipping, failed s3 data upload for: {var=} {timestamp=}")
             continue
+
+    for timestamp, s3_url in missing_files_uploaded_to_s3.items():
+        # register data on s3 in postgis
         postgis.register_raster(
             geotiff_path=s3_url, 
             data_var=var, 
@@ -298,7 +310,7 @@ def fetch_data(
     """
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
-    upload_missing_data_to_s3_and_db(
+    upload_missing_data_to_s3_and_db( 
         var=var, timestamps=timestamps, postgis=postgis, s3=s3
     )
     return postgis.fetch(

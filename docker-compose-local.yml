@@ -6,7 +6,7 @@ services:
     container_name: weather_api_postgis_db
     restart: unless-stopped
     env_file:
-        - .env
+      - .env
     volumes:
       - ${LOCAL_DATABASE_FOLDER}:/var/lib/postgresql/data
     healthcheck:

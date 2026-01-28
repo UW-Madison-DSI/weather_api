@@ -49,7 +49,8 @@ class S3Interface:
         if not bucket_name:
             bucket_name = self.bucket
 
-        return upload_dataset_to_s3(ds=ds,  
+        return upload_dataset_to_s3(
+            ds=ds,  
             s3_client=self.s3_client,
             var=var,
             timestamp=timestamp,
@@ -153,7 +154,7 @@ def upload_dataset_to_s3(
     if not bucket_name:
         bucket_name = os.environ.get("S3_BUCKET_NAME")
 
-    logger.error(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
+    logger.debug(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
 
     ds_raster = sanitize_data_for_serialization(ds=ds)
     with BytesIO() as buffer:
@@ -163,7 +164,7 @@ def upload_dataset_to_s3(
         )
         buffer.seek(0)
         try:
-            creds = {
+            aws_config_values = {
                 x: os.environ.get(x) 
                 for x in [
                     # "AWS_ACCESS_KEY_ID", 
@@ -174,13 +175,13 @@ def upload_dataset_to_s3(
                     "S3_BUCKET_NAME",
                 ]
             }
-            logger.error(f"{creds=}")
+            logger.debug(f"{aws_config_values=}")
             object_name = s3_object_name(var=var, timestamp=timestamp)
-            logger.info(f"{object_name=}")
+            logger.debug(f"{object_name=}")
             
             buckets_response = s3_client.list_buckets()
             buckets_list = [bucket["Name"] for bucket in buckets_response["Buckets"]]
-            logger.error(f"{buckets_list=}")
+            logger.debug(f"{buckets_list=}")
             
             _ = s3_client.upload_fileobj(buffer, bucket_name, object_name)
             if full_url:
@@ -208,7 +209,7 @@ def file_from_s3(
         response = s3_client.get_object(Bucket=bucket_name, Key=object_name)
 
     except Exception as e:
-        logger.warning(f"couldn't fetch {object_name} from UW S3: {e}")
+        logger.critical(f"couldn't fetch {object_name} from UW S3: {e}")
         return None
     
     try:
@@ -217,7 +218,7 @@ def file_from_s3(
                 da = rioxarray.open_rasterio(dataset)
         return da
     except Exception as e:
-        logger.warning(f"couldn't extract data from S3 response: {response=} {e}")
+        logger.critical(f"couldn't extract data from S3 response: {response=} {e}")
 
 
 

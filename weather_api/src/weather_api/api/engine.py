@@ -1,66 +1,67 @@
 import logging
+import rioxarray  # required for .rio.to_raster GeoTIFF support
 import xarray as xr
-from datetime import datetime
+from io import BytesIO
+from typing import Literal
+from fastapi import HTTPException
+from fastapi.responses import Response
 
-from weather_api.api.schema import Request
-from weather_api.hrrr.data import fetch_data
-from weather_api.hrrr.schema import Point, BoundingBox, CONUSState
-from weather_api.postgis import PostGISRasterInterface
 from weather_api.s3 import S3Interface
+from weather_api.hrrr.data import fetch_data
+from weather_api.postgis import PostGISRasterInterface
+from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest
 
 
 logger = logging.getLogger(__name__)
 
 
-def start_and_end_of_request(request: Request) -> tuple[datetime, datetime]:
-    """
-    get start and end datetime of a request, start strictly earlier than end
-    regardless of year/month/day/hour year_end/month_end/day_end/hour_end order
-    parameters:
-    request: Request object
-    return: tuple of datetimes, start and end
-    """
-    start_timestamp = datetime(
-        year=request.year,
-        month=request.month,
-        day=request.day,
-        hour=request.hour
-    )
-    end_timestamp = None
-    if request.year_end and request.month_end and request.day_end and request.hour_end:
-        end_timestamp = datetime(
-            year=request.year_end,
-            month=request.month_end,
-            day=request.day_end,
-            hour=request.hour_end
-        )
-    else:
-        end_timestamp = start_timestamp
-    
-    if start_timestamp > end_timestamp:
-        end_timestamp, start_timestamp = start_timestamp, end_timestamp
-    
-    return start_timestamp, end_timestamp
-
-
 def get_data(
-        request: Request, 
-        shape: Point | BoundingBox | CONUSState, 
-        postgis: PostGISRasterInterface,
-        s3: S3Interface,
-    ) -> xr.DataArray:
+    request: PointRequest | BBoxRequest | StateRequest, 
+    postgis: PostGISRasterInterface,
+    s3: S3Interface,
+    output_format: Literal["json", "netcdf", "geotiff"],
+) -> xr.DataArray:
     """
     Fetch and subset HRRR data based on the request and shape.
     :param request: Request object containing parameters.
     :param shape: Point, BoundingBox, or CONUSState object to subset.
     :return: Subsetted xarray DataArray.
     """
-    start_timestamp, end_timestamp = start_and_end_of_request(request)
-    return fetch_data(
+    result_da = fetch_data(
         var=request.var,
-        shape=shape,
-        start_timestamp=start_timestamp,
-        end_timestamp=end_timestamp,
+        shape=request.shape(),
+        export_epsg=request.epsg,
+        start_timestamp=request.timestamp,
+        end_timestamp=request.timestamp_end,
         postgis=postgis,
         s3=s3
     )
+    return format_result_da(result_da=result_da, output_format=output_format)
+    
+
+def format_result_da(result_da, output_format: Literal["json", "netcdf", "geotiff"]) -> bytes | dict:
+    """
+    Convert results data array to API output format
+    """
+    if result_da is None:
+        raise HTTPException(status_code=204, detail="Request processed successfully, but no data found.")
+    
+    match output_format:
+        case "netcdf":
+            nc_bytes = result_da.to_netcdf()
+            return Response(content=nc_bytes, media_type="application/octet-stream")  # media_type="application/x-netcdf")
+        
+        case "geotiff":
+            geotiff_bytes_buffer = BytesIO()
+            result_da.rio.to_raster(    
+                geotiff_bytes_buffer,
+                driver="GTiff", 
+                compression="lzw"
+            )
+            geotiff_bytes_buffer.seek(0)
+            geotiff_bytes = geotiff_bytes_buffer.getvalue()
+            return Response(content=geotiff_bytes, media_type="application/octet-stream")  # media_type="image/tiff")
+    
+        case "json":
+            json_data = result_da.to_dict()
+            return json_data

@@ -1,7 +1,7 @@
-from pydantic import BaseModel, AnyUrl
-from pathlib import Path
 import json
+from pathlib import Path
 from typing import Optional
+from pydantic import BaseModel, AnyUrl
 
 
 class Config(BaseModel):
@@ -10,6 +10,7 @@ class Config(BaseModel):
     hrrr_proj_params_url: AnyUrl
     state_shapefile_path: Path
     state_boundaries_url: AnyUrl
+    epsg_definitions_csv_path: Path
 
 
 def load_config(config_json_path: Optional[Path] = None) -> Config:

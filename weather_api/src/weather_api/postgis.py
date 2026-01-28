@@ -10,7 +10,8 @@ from typing import Literal
 from rasterio.io import MemoryFile
 from datetime import datetime, timezone
 
-from weather_api.hrrr.schema import HRRRVar, CONUSState, BoundingBox, Point
+from weather_api.hrrr.schema import HRRRVar, CONUSState
+from weather_api.api.schema import CONUSBoundingBox, CONUSPoint
 
 
 logger = logging.getLogger(__name__)
@@ -168,12 +169,13 @@ class PostGISRasterInterface:
                 except Exception as e:
                     logger.error("rolling back - raster upload to postGIS failed: {e}")
                     conn.rollback()
+    
 
     def fetch(
         self,
         var: HRRRVar,
         timestamps: list[datetime], 
-        shape: CONUSState | BoundingBox | Point, 
+        shape: CONUSState | CONUSBoundingBox | CONUSPoint, 
         export_epsg: int,
     ) -> xr.DataArray | None:
         """query DB and return data array for given params"""
@@ -188,11 +190,11 @@ class PostGISRasterInterface:
 
         logger.info(f"{query_params=}")
         match shape:
-            case BoundingBox():
+            case CONUSBoundingBox():
                 logger.info("BBox query selected")
                 sql = bbox_query(**query_params)
                 
-            case Point():
+            case CONUSPoint():
                 logger.info("Point query selected")
                 sql = point_query(**query_params)
             
@@ -205,7 +207,7 @@ class PostGISRasterInterface:
                 try:
                     cur.execute(sql)
                     results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
-                    logger.info(f"pulled {len(results)} postgis query results")
+                    logger.error(f"pulled {len(results)} postgis query results")
                     conn.commit()
                 
                 except psycopg.Error as e:
@@ -213,19 +215,24 @@ class PostGISRasterInterface:
                     logger.error(f"SQL errror, transaction rolled back: {e}")
                     return None
 
+        if len(results) == 0:
+            raise ValueError("No data retrieved from database.")
+        
         match shape:
-            case Point():
+            case CONUSPoint():
                 da = floats_to_da(
                     results=results,
                     var=var,
                     point=shape,
                     timestamps=timestamps,
+                    export_epsg=export_epsg,
                 )
             case _:
                 da = bytes_to_da(
                     results=results,
                     var=var,
                     timestamps=timestamps,
+                    export_epsg=export_epsg,
                 )
         return da
 
@@ -234,12 +241,19 @@ def point_query(
     var: HRRRVar,
     start_timestamp: datetime,
     end_timestamp: datetime,
-    shape: Point,
+    shape: CONUSPoint,
     export_epsg: int = 4326, 
     hrrr_srid: int = 990099
 ) -> str:
-    point_x = shape.lon.value
-    point_y = shape.lat.value
+    """
+    Build PostGIS SQL query to fetch point data from public.conus_raster_catalog 
+    The query will return a series of floats (in tuples)
+    i.e. 
+        cur.execute(sql)
+        results: list[tuple[float]] = cur.fetchall()
+    """
+    point_x = shape.lon
+    point_y = shape.lat
     input_projection_epsg = shape.crs
     sql = f"""    
     WITH transformed_point AS (
@@ -262,7 +276,7 @@ def bbox_query(
     var: HRRRVar,
     start_timestamp: datetime,
     end_timestamp: datetime,
-    shape: BoundingBox,
+    shape: CONUSBoundingBox,
     export_epsg: int = 4326, 
     hrrr_srid: int = 990099
 ) -> str:
@@ -272,11 +286,10 @@ def bbox_query(
         cur.execute(sql)
         geotiff_bytes = cur.fetchone()[0]
     """
-    extent = shape.extent
-    bbox_ll_x: float = extent["xmin"]
-    bbox_ll_y: float = extent["ymin"] 
-    bbox_ur_x: float = extent["xmax"] 
-    bbox_ur_y: float = extent["ymax"]
+    bbox_ll_x: float = shape.ll_lon
+    bbox_ll_y: float = shape.ll_lat
+    bbox_ur_x: float = shape.ur_lon
+    bbox_ur_y: float = shape.ur_lat
     bbox_coords_epsg: int = shape.crs
     sql = f"""SELECT ST_AsGDALRaster(
         ST_Transform(
@@ -314,6 +327,13 @@ def state_query(
     export_epsg: int = 4326, 
     hrrr_srid: int = 990099
 ) -> str:
+    """
+    Build PostGIS SQL query to return state data from public.conus_raster_catalog 
+    query will return geotiff bytes
+    e.g.
+        cur.execute(sql)
+        geotiff_bytes = cur.fetchone()[0]
+    """
     sql = f"""
         SELECT
             ST_AsGDALRaster(
@@ -372,8 +392,9 @@ def postgis_output_data_filter(da: xr.DataArray) -> xr.DataArray:
 def floats_to_da(
     results: list[tuple[float]], 
     var: HRRRVar, 
-    point: Point, 
-    timestamps: list[datetime]
+    point: CONUSPoint, 
+    timestamps: list[datetime],
+    export_epsg: int | str = ""
 ) -> xr.DataArray:
     """Convert DB point query results to DataArray"""
     attrs=dict(
@@ -381,14 +402,14 @@ def floats_to_da(
         hrrr_level=var.level,
         long_name=var.long_name,
         units=var.units,
-        crs="epsg:4326",
+        crs=f"epsg:{export_epsg}",
         download_timestamp_utc=datetime.now(timezone.utc).isoformat(),
     )
     return xr.DataArray(
         data=[x[0] for x in results],
         coords=dict(
-            lat=point.lat.value, 
-            lon=point.lon.value, 
+            lat=point.lat, 
+            lon=point.lon, 
             time=timestamps,
         ),
         dims=["time"],
@@ -397,7 +418,7 @@ def floats_to_da(
 
 
 def binary_stream_to_da(binary_stream: bytes, da_name: str) -> xr.DataArray:
-    """Get DataArray object from db extracted geotiff binary stream"""
+    """Create DataArray object from DB-extracted geotiff binary stream"""
     with MemoryFile(binary_stream) as memfile:
         with memfile.open() as dataset:
             da = rioxarray.open_rasterio(dataset).rename(da_name)
@@ -409,18 +430,17 @@ def bytes_to_da(
     results: list[tuple[bytes]],
     var: HRRRVar,
     timestamps: list[datetime],
+    export_epsg: int | str = ""
 ) -> xr.DataArray:
     """
     Turn set of database results into a data array object
     """
-    logger.info(f"{len(results)=}")
-    logger.info(f"{len(results[0])=}")
     attrs=dict(
         hrrr_var=var.value,
         hrrr_level=var.level,
         long_name=var.long_name,
         units=var.units,
-        crs="epsg:4326",
+        crs=f"epsg:{export_epsg}",
         download_timestamp_utc=datetime.now(timezone.utc).isoformat(),
     )
     return postgis_output_data_filter(

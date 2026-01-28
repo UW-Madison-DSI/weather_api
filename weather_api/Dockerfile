@@ -30,6 +30,7 @@ COPY --from=deps /app /app
 # Copy non-dependency files (source code and configs)
 COPY ./api_config.json api_config.json
 COPY ./src src
+COPY ./data data
 
 # Create data directory
 RUN mkdir weather_api_data
