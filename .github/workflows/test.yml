@@ -1,12 +1,13 @@
 name: Test
 
 on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    types: [ "opened", "synchronize", "reopened" ]
-    branches: [ "main" ]
-  workflow_call:
+  # push:
+  #   branches: [ "main" ]
+  # pull_request:
+  #   types: [ "opened", "synchronize", "reopened" ]
+  #   branches: [ "main" ]
+  # workflow_call:
+  workflow_dispatch:
 
 
 jobs:

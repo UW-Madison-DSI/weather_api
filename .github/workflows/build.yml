@@ -1,18 +1,18 @@
 name: Build
 
 on:
-  push:
-    branches: [ 'main' ]
-    tags: ['v*']
-  pull_request:
-    paths: [
-            'Dockerfile',
-            '.dockerignore',
-            'pyproject.toml',
-            'pixi.lock',
-        ]
-  release:
-    types: ['published']
+  # push:
+  #   branches: [ 'main' ]
+  #   tags: ['v*']
+  # pull_request:
+  #   paths: [
+  #           'Dockerfile',
+  #           '.dockerignore',
+  #           'pyproject.toml',
+  #           'pixi.lock',
+  #       ]
+  # release:
+  #   types: ['published']
   workflow_dispatch:
 
 jobs:
