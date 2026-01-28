@@ -30,7 +30,9 @@ services:
       postgis:
         condition: service_healthy
     volumes:
+      - ./weather_api/src:/app/src
       - ./weather_api_data:/code/weather_api_data
+    command: ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80", "--reload"]
     ports:
       - "80:80"
     networks:

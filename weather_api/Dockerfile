@@ -1,39 +1,38 @@
 # Stage 1: Build pixi environment
 FROM ghcr.io/prefix-dev/pixi:0.51.0 AS deps
-
 WORKDIR /app
 
-# Copy only dependency files
+# only copy environment files
 COPY pyproject.toml pixi.lock ./
-COPY ./src src
 
-# Install dependencies
+# create package skeleton to satisfy "editable = true" requirement
+RUN mkdir -p src/weather_api && touch src/weather_api/__init__.py
+
+# 3. Install dependencies
 RUN pixi install --frozen
 
 # Stage 2: Application
 FROM ghcr.io/prefix-dev/pixi:0.51.0 AS app
 
-
-# Install CA certs and SSL libraries
 RUN apt-get update && apt-get install -y \
     ca-certificates \
     libssl-dev \
     tzdata \
- && update-ca-certificates
-
+ && update-ca-certificates && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy environment from deps stage
-COPY --from=deps /app /app
+# Copy the environment from the deps stage
+COPY --from=deps /app/.pixi /app/.pixi
+COPY pyproject.toml pixi.lock ./
 
-# Copy non-dependency files (source code and configs)
-COPY ./api_config.json api_config.json
-COPY ./src src
-COPY ./data data
+# set up misc app config data deps
+RUN mkdir -p weather_api_data
+COPY ./api_config.json ./
+COPY ./data ./data
 
-# Create data directory
-RUN mkdir weather_api_data
+# copy the app source over the top of skeleton (see above)
+COPY ./src ./src
 
-# Command to run the app
+
 CMD ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80"]
