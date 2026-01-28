@@ -5,7 +5,8 @@ import logging
 import pandas as pd
 from pathlib import Path
 from fastapi import Query
-from datetime import datetime
+from datetime import datetime, UTC
+from datetime import timezone
 from typing import Annotated, Optional
 from pydantic import BaseModel, Field, model_validator
 
@@ -59,13 +60,18 @@ class CONUSBoundingBox(BaseModel):
     crs: int
 
 
-def minimum_hrrr_zarr_data_date() -> datetime:
-    return datetime(2016,8,23,14)
+def min_hrrr_zarr_data_date() -> datetime:
+    return datetime(2016,8,23,14, tzinfo=timezone.utc)
+
+
+def max_hrrr_zarr_data_date() -> datetime:
+    return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
 
 DATETIME_FIELD_KWARGS = dict(
-    gt=minimum_hrrr_zarr_data_date(), 
-    lt=datetime.now(),
-    description=f"Must be between {minimum_hrrr_zarr_data_date()} and {datetime.now()}."
+    gt=min_hrrr_zarr_data_date(), 
+    lt=max_hrrr_zarr_data_date(),
+    description=f"Datetime in UTC, Must be between {min_hrrr_zarr_data_date()} and {max_hrrr_zarr_data_date()}."
 )
 
 class BaseRequest(BaseModel):
