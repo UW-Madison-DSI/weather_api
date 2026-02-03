@@ -38,6 +38,27 @@ services:
     networks:
       - backend
 
+  key-manager-ui:
+    build:
+      context: ./key_manager_ui/
+      dockerfile: Dockerfile
+    container_name: weather_api_key_manager_ui
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgis:
+        condition: service_healthy
+      weatherapi:
+        condition: service_started
+    volumes:
+      - ./key_manager_ui/src:/key_manager_ui/src
+    command: ["pixi", "run", "streamlit", "run", "/app/src/key_manager_ui/app.py", "--server.port=8080", "--server.address=0.0.0.0"]
+    ports:
+      - "8080:8080"
+    networks:
+      - backend
+
 networks:
   backend:
     driver: bridge

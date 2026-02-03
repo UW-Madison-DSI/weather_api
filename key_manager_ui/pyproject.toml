@@ -1,0 +1,23 @@
+[project]
+authors = [{name = "ilmcconnell", email = "ilmcconnell@github.id"}]
+name = "key_manager_ui"
+requires-python = ">= 3.11"
+version = "0.1.0"
+dependencies = ["streamlit>=1.53.1,<2"]
+
+[build-system]
+build-backend = "hatchling.build"
+requires = ["hatchling"]
+
+[tool.pixi.workspace]
+channels = ["conda-forge"]
+platforms = ["osx-64", "linux-64"]
+
+[tool.pixi.pypi-dependencies]
+key_manager_ui = { path = ".", editable = true }
+
+[tool.pixi.tasks]
+
+[tool.pixi.dependencies]
+httpx = ">=0.28.1,<0.29"
+pandas = ">=2.3,<3"

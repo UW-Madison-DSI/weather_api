@@ -1,6 +1,6 @@
 [project]
 authors = [{name = "Iain McConnell", email = "ilmcconnell@github.id"}]
-dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4"]
+dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4", "sqlalchemy-utils>=0.42.1,<0.43"]
 description = "Download HRRR data from AWS S3, reformat to GeoTIFF, index in PostGIS, serve via API endpoint"
 name = "weather_api"
 requires-python = ">= 3.13"
@@ -66,6 +66,8 @@ xesmf = ">=0.8.10,<0.9"
 tenacity = ">=9.1.2,<10"
 postgis = ">=3.5.1,<4"
 pip = ">=25.2,<26"
+sqlalchemy = ">=2.0.46,<3"
+bcrypt = ">=5.0.0,<6"
 
 
 [tool.pixi.environments]

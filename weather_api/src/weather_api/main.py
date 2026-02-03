@@ -1,57 +1,45 @@
 import os
-import hashlib
 import logging
-from fastapi import (
-    FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
-)
-from fastapi.security import APIKeyHeader
 from typing import Annotated, Literal
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Query, Depends, APIRouter
 
 from weather_api.s3 import S3Interface
-from weather_api.config import load_config
-from weather_api.api.engine import get_data
 from weather_api.postgis import PostGISRasterInterface
+
+from weather_api.api.engine import get_data
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
+from weather_api.auth.database import init_auth_db
+from weather_api.auth.security import verify_api_key
+from weather_api.auth.routes_admin import key_admin_app
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # This runs on container startup
+    init_auth_db()
+    yield
 
 
-
+app = FastAPI(
+    title="HRRR Data API",
+    version="1.0.0",
+    docs_url="/docs",
+    lifespan=lifespan
+)
 log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
 logging.basicConfig(
     level=log_level,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-postgis = PostGISRasterInterface()
 s3 = S3Interface()
-
-API_KEY_NAME = "X-API-Key"
-api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
-
-
-def verify_hashed_key(provided_key: str) -> bool:
-    """
-    Check if SHA-256 hash of provided key exists in "DB"
-    """
-    provided_hash = hashlib.sha256(provided_key.encode()).hexdigest()
-    authorized_hashes = ["5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"]
-    return provided_hash in authorized_hashes
-
-
-def get_api_key(api_key: str = Security(api_key_header)) -> str | None:
-    """api_key is valid and returned, or raise HTTPException"""
-    if verify_hashed_key(api_key):
-        return api_key
-    raise HTTPException(status_code=403, detail="Unauthorized: Invalid API Key")
-
-
+postgis = PostGISRasterInterface()
 protected_router = APIRouter(
     prefix="/api/v1/hrrr",
-    dependencies=[Depends(get_api_key)]
+    dependencies=[Depends(verify_api_key)]
 )
-
 
 @protected_router.get("/point/{output_format}/")
 def point(
@@ -105,6 +93,12 @@ app.include_router(protected_router)
 @app.get("/")
 def read_root():
     return {
-        "status": "public acces",
+        "status": "public access",
         "message": "Welcome to the HRRR API. See /docs for documentation."
     }
+
+@app.get("/health", include_in_schema=False)
+def health_check():
+    return {"status": "healthy"}
+
+app.mount("/admin", key_admin_app)

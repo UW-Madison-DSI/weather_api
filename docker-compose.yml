@@ -40,6 +40,30 @@ services:
     networks:
      - traefik_network
      - backend
+    
+  key-manager:
+    build:
+      context: ./key_manager_ui/
+      dockerfile: Dockerfile
+    container_name: weather_api_manager
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgis:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      # Different subdomain for UI
+      - "traefik.http.routers.key-manager.rule=Host(`manage-weatherapi.services.dsi.wisc.edu`)"
+      - "traefik.http.routers.key-manager.entrypoints=websecure"
+      - "traefik.http.routers.key-manager.tls=true"
+      # - "traefik.http.routers.key-manager.tls.certresolver=myresolver"
+      - "traefik.http.services.key-manager.loadbalancer.server.port=80"
+      # - "traefik.docker.network=traefik_network"
+    networks:
+      - traefik_network
+      - backend
 
 networks:
   traefik_network:

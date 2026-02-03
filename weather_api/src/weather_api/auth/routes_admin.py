@@ -1,0 +1,256 @@
+import os
+from pydantic import BaseModel
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+from datetime import datetime, timezone, timedelta
+from fastapi import FastAPI, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
+
+from weather_api.auth.models import APIKey, User, UserSession
+from weather_api.auth.database import get_auth_db
+from weather_api.auth.password import hash_password, verify_password
+from weather_api.auth.security import (
+    get_current_user, admin_only, generate_api_key, generate_session_token
+)
+
+
+class StatusMessage(BaseModel):
+    status: str
+    message: str | None = None
+    email: str | None = None
+    is_admin: bool | None = None
+    value: str | None = None
+
+
+class DashboardMessage(BaseModel):
+    role: str
+    email: str
+    user_keys: list[dict[str, str | bool | int] | None] | None = None
+    users: list[dict[str, str | bool | int]] | None = None
+
+
+key_admin_app = FastAPI(
+    title="Key Admin",
+    docs_url=None,
+    redoc_url=None
+)
+
+# --- AUTH ROUTES ---
+SESSION_DURATION_MINUTES: int = int(os.environ.get("SESSION_DURATION_MINUTES", 60))
+MINIMUM_PASSWORD_LENGTH: int = int(os.environ.get("MINIMUM_PASSWORD_LENGTH", 8))
+
+@key_admin_app.post("/register", response_model=StatusMessage)
+def register(
+    email: str = Form(...), 
+    password: str = Form(...), 
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """register new users"""
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(status_code=400, detail="Username taken")
+    if len(password) < MINIMUM_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+    new_user = User(email=email, hashed_password=hash_password(password))
+    db.add(new_user)
+    db.commit()
+    return StatusMessage(status="success", message="User registered successfully")
+
+
+@key_admin_app.post("/login", response_model=StatusMessage)
+def login(
+    response: Response, 
+    email: str = Form(...), 
+    password: str = Form(...), 
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """Log user in"""
+    user = db.query(User).filter(User.email == email).first()
+    if not user or not verify_password(password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    new_token = generate_session_token()
+    expiry = datetime.now(timezone.utc) + timedelta(minutes=SESSION_DURATION_MINUTES)
+    db_session = UserSession(
+        user_id=user.id, 
+        token=new_token, 
+        expires=expiry
+    )
+    db.add(db_session)
+    db.commit()
+
+    response.set_cookie(
+        key="session_token",
+        value=new_token,
+        httponly=True,
+        samesite="lax"
+    )
+    return StatusMessage(
+        status="success",
+        email=user.email,
+        is_admin=user.is_admin
+    )
+
+
+@key_admin_app.get("/logout", response_model=StatusMessage)
+def logout(
+    request: Request, 
+    response: Response,
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """Log user out (delete session token from db, remove session_token from browser cookie)"""
+    token = request.cookies.get("session_token")
+    if token:
+        # Delete only this specific session from the DB
+        db.query(UserSession).filter(UserSession.token == token).delete()
+        db.commit()
+
+    response.delete_cookie("session_token")
+    return StatusMessage(
+        status="success",
+        message="logged out"
+    )
+
+
+@key_admin_app.post("/reset-password", response_model=StatusMessage)
+def reset_password(
+    request: Request,
+    current_password: str = Form(...),
+    new_password: str = Form(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """
+    Reset user password
+    """
+    # check old and new passwords
+    if not verify_password(current_password, user.hashed_password):
+        raise HTTPException(
+            status_code=400, 
+            detail="Current password incorrect"
+        )
+    if len(new_password) < MINIMUM_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+    
+    user.hashed_password = hash_password(new_password)
+    
+    # Invalidate all other sessions 
+    current_token = request.cookies.get("session_token")
+    db.query(UserSession).filter(
+        UserSession.user_id == user.id,
+        UserSession.token != current_token  # Keep the current session active
+    ).delete()
+    
+    db.commit()
+    
+    return StatusMessage(
+        status="success",
+        message="Password updated successfully. All other devices logged out."
+    )
+
+# --- DASHBOARDS ---
+
+@key_admin_app.get("/dashboard", response_model=DashboardMessage)
+def dashboard(
+    user: User = Depends(get_current_user), 
+    db: Session = Depends(get_auth_db)
+) -> DashboardMessage:
+    user_keys = db.query(APIKey).filter(APIKey.user_id == user.id).all()
+    user_keys = [
+        {
+            "key_hash": k.key_hash, 
+            "is_active": k.is_active
+        } 
+        for k in user_keys
+    ]
+    if user.is_admin:
+        all_users = db.query(User).all()
+        all_users = [
+                {
+                    "id": u.id, 
+                    "email": u.email, 
+                    "is_admin": u.is_admin
+                } 
+            for u in all_users
+        ]
+        return DashboardMessage(
+            role="admin",
+            email=user.email,
+            user_keys=user_keys,
+            users=all_users
+        )
+    
+    return DashboardMessage(
+        role="user",
+        email=user.email,
+        user_keys=user_keys,
+    )
+
+# --- ACTIONS ---
+
+@key_admin_app.post("/keys/generate", response_model=StatusMessage)
+def create_key(
+    user: User = Depends(get_current_user), 
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """Create new API key for current user if key count wouldn't exceed user key_count_limit"""
+    stmt = select(func.count()).select_from(APIKey).where(APIKey.user_id == user.id)
+    user_api_key_count = db.execute(stmt).scalar()
+    if not user_api_key_count:
+        user_api_key_count = 0
+
+    if user.key_count_limit > user_api_key_count:
+        plain, hashed = generate_api_key()
+        new_key = APIKey(
+            user_id=user.id, 
+            key_hash=hashed,
+            prefix="sk_",
+            is_active=True,
+            tier="standard",
+            key_type="free",
+        )
+        db.add(new_key)
+        db.commit()
+        return StatusMessage(
+            status="success",
+            message="Copy this key, it won't be shown again", 
+            value=plain,
+        )
+    
+    else:
+        raise HTTPException(status_code=400, detail="user key count limit exceeded")
+
+
+@key_admin_app.post("/users/{user_id}/delete", response_model=StatusMessage)
+def delete_user(
+    user_id: int, 
+    admin: User = Depends(admin_only), 
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """
+    delete a user, admin only
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+        
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="Admins cannot delete themselves")
+
+    # 2. Capture the data we need for the return message BEFORE deleting
+    target_email = user.email
+    target_id = user.id
+
+    # 3. Explicitly delete sessions first if you want to be extra safe 
+    # (though cascade="all, delete-orphan" handles this if the relationship is loaded)
+    db.delete(user)
+    
+    try:
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Deletion failed: {str(e)}")
+
+    return StatusMessage(
+        status="success",
+        message=f"User id:{target_id} with email:{target_email} and all associated sessions deleted."
+    )
