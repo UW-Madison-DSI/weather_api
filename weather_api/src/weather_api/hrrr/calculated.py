@@ -105,3 +105,5 @@ def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset]) -> xr.Dataset:
     
     else:
         raise NotImplementedError(f"Calculation for {var.value} is not implemented.")
+
+
