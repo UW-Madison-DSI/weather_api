@@ -128,6 +128,35 @@ async def run_async_conus_var(
     }
 
 
+async def process_single_file(
+    timestamp: datetime, 
+    ds: xr.Dataset, 
+    var: HRRRVar, 
+    s3: S3Interface, 
+    postgis: PostGISRasterInterface
+) -> datetime:
+    """
+    Pipeline for a single HRRRVar ds/file: Upload then Register.
+    """
+    try:
+        s3_url = await s3.async_upload(ds=ds, var=var, timestamp=timestamp)
+        if not s3_url:
+            logger.error(f"Failed S3 upload for {timestamp}")
+            return None
+
+        # to_thread because subprocess run raster2pgsql is a blocking OS call
+        await asyncio.to_thread(
+            postgis.register_raster,
+            geotiff_path=s3_url,
+            data_var=var,
+            timepoint=timestamp
+        )
+        return timestamp
+    except Exception as e:
+        logger.error(f"Error processing {timestamp}: {e}")
+        return None
+    
+
 def upload_missing_data_to_s3_and_db(
     var: HRRRVar,
     timestamps: list[datetime],
@@ -167,25 +196,20 @@ def upload_missing_data_to_s3_and_db(
             missing_timestamps=missing_timestamps
         )
     )
-   
-    missing_files_uploaded_to_s3 = {}
-    for timestamp, ds in missing_files_downloaded_from_hrrrzarr.items():
-        s3_url = s3.upload(ds=ds) 
-        if s3_url:
-            missing_files_uploaded_to_s3[timestamp] = s3_url
 
-        else:
-            logger.error(f"skipping, failed s3 data upload for: {var=} {timestamp=}")
-            continue
+    async def run_uploads_and_registrations():
+        """helper function to coordinate S3 upload and postGIS registration"""
+        tasks = [
+            process_single_file(timestamp, ds, var, s3, postgis)
+            for timestamp, ds in missing_files_downloaded_from_hrrrzarr.items()
+        ]
+        # Run all pipelines in parallel
+        results = await asyncio.gather(*tasks)
+        return [ts for ts in results if ts is not None]
 
-    for timestamp, s3_url in missing_files_uploaded_to_s3.items():
-        # register data on s3 in postgis
-        postgis.register_raster(
-            geotiff_path=s3_url, 
-            data_var=var, 
-            timepoint=timestamp,
-        )
-    return [timestamp for timestamp in missing_files_uploaded_to_s3]
+    successful_timestamps = asyncio.run(run_uploads_and_registrations())
+    
+    return successful_timestamps
 
 
 def fetch_data(

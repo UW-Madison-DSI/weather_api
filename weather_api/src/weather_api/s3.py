@@ -1,5 +1,6 @@
 import os
 import boto3
+import asyncio
 import logging
 import botocore
 import traceback
@@ -58,6 +59,9 @@ class S3Interface:
             full_url=full_url,
             for_postgis=for_postgis
         )
+    
+    async def async_upload(self, **kwargs) -> str | None:
+        return await asyncio.to_thread(self.upload, **kwargs)
     
     def download(
         self, 
