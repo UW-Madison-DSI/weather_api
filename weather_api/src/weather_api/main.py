@@ -105,6 +105,6 @@ app.include_router(protected_router)
 @app.get("/")
 def read_root():
     return {
-        "status": "public acces",
+        "status": "public access",
         "message": "Welcome to the HRRR API. See /docs for documentation."
     }

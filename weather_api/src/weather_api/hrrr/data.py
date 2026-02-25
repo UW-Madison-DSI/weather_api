@@ -152,6 +152,7 @@ async def process_single_file(
             timepoint=timestamp
         )
         return timestamp
+    
     except Exception as e:
         logger.error(f"Error processing {timestamp}: {e}")
         return None
@@ -177,7 +178,7 @@ def upload_missing_data_to_s3_and_db(
     :param postgis: PostGISRasterInterface
     :param s3: S3Interface
     :param client: dask.distributed.Client, default None - sets up dask for parallel execution
-    :return: list of timestamps of files for var successfully (downloaded from HRRR, uploaded to S3, and) registered in the raster DB
+    :return: list of timestamps of files for var available in DB either pre-existing or successfully (downloaded from HRRR, uploaded to S3, and) registered in the raster DB
     """
     # config dask
     if not client:
@@ -190,6 +191,8 @@ def upload_missing_data_to_s3_and_db(
         timestamp for timestamp in timestamps
         if not postgis.raster_data_exists(var=var, timestamp=timestamp)
     ]
+    existing_timestamps = [ts for ts in timestamps if ts not in missing_timestamps]
+
     missing_files_downloaded_from_hrrrzarr = asyncio.run(
         run_async_conus_var(
             var=var, 
@@ -208,8 +211,9 @@ def upload_missing_data_to_s3_and_db(
         return [ts for ts in results if ts is not None]
 
     successful_timestamps = asyncio.run(run_uploads_and_registrations())
-    
-    return successful_timestamps
+    postgis.run_maintenance()
+
+    return sorted(existing_timestamps + successful_timestamps)
 
 
 def fetch_data(
@@ -232,18 +236,18 @@ def fetch_data(
     """
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
-    registered_timestamps = upload_missing_data_to_s3_and_db( 
+    available_timestamps = upload_missing_data_to_s3_and_db( 
         var=var, 
         timestamps=timestamps, 
         postgis=postgis, 
         s3=s3
     )
-    if not registered_timestamps:
-        return None
-    
+    if available_timestamps:
+        logger.error(f"{var} data available in postgis for {available_timestamps}")
+
     return postgis.fetch(
         var=var,
-        timestamps=registered_timestamps,
+        timestamps=available_timestamps,
         shape=shape, 
         export_epsg=export_epsg
     )

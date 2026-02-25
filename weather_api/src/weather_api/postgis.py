@@ -6,6 +6,7 @@ import rioxarray
 import subprocess
 import numpy as np
 import xarray as xr
+from psycopg import sql
 from pathlib import Path
 from typing import Literal
 from rasterio.io import MemoryFile
@@ -97,7 +98,7 @@ class PostGISRasterInterface:
                 "b 1", # extract band 1 of the raster
                 "a", # append to existing table
                 "R", # register raster as outdb
-                "I", # create spatial index
+                # "I", # create spatial index (don't do this per registration - avoid deadlock)
                 # "M",  #vacuum analyze after load
                 # "C",  #use standard raster constraints
             ]
@@ -196,7 +197,51 @@ class PostGISRasterInterface:
                     logger.error("rolling back - raster register table update in postGIS failed: {e}")
                     conn.rollback()
     
+    def run_maintenance(self) -> None:
+        """
+        Finalizes the batch registration of rasters.
+        Safe to run even if constraints or indexes already exist.
+        """
+        logger.error(f"Running PostGIS maintenance on {self.schema_name}.{self.table_name}...")
 
+        try:
+            with psycopg.connect(self.postgres_connection_string, autocommit=True) as conn:
+                with conn.cursor() as cur:
+                    # Apply PostGIS raster constraints, replaces raster2pgsql -C flag
+                    # create check constraints for SRID, scale, etc.
+                    logger.error("Applying/refreshing raster constraints...")
+                    cur.execute(
+                        f"SELECT AddRasterConstraints('{self.table_name}'::name, 'rast'::name);"
+                    )
+                    # Ensure spatial index exists, replaces raster2pgsql '-I' flag. 
+                    # named index so 'IF NOT EXISTS' works
+                    index_name = f"{self.table_name}_spatial_idx"
+                    logger.error(f"Ensuring GIST index {index_name} exists...")
+                    cur.execute(
+                        sql.SQL("""
+                            CREATE INDEX IF NOT EXISTS {index} 
+                            ON {schema}.{table} 
+                            USING gist (st_convexhull(rast));
+                        """).format(
+                            index=sql.Identifier(index_name),
+                            schema=sql.Identifier(self.schema_name),
+                            table=sql.Identifier(self.table_name)
+                        )
+                    )
+                    # Analyze for the query planner - maintain perf
+                    # logger.error("Running ANALYZE...")
+                    # cur.execute(
+                    #     sql.SQL("ANALYZE {schema}.{table};").format(
+                    #         schema=sql.Identifier(self.schema_name),
+                    #         table=sql.Identifier(self.table_name)
+                    #     )
+                    # )
+
+            logger.error("Maintenance complete.")
+
+        except Exception as e:
+            logger.error(f"Maintenance failed: {e}")
+    
     def fetch(
         self,
         var: HRRRVar,
@@ -214,18 +259,18 @@ class PostGISRasterInterface:
             export_epsg=export_epsg,
         )
 
-        logger.info(f"{query_params=}")
+        logger.error(f"{query_params=}")
         match shape:
             case CONUSBoundingBox():
-                logger.info("BBox query selected")
+                logger.error("BBox query selected")
                 sql = bbox_query(**query_params)
                 
             case CONUSPoint():
-                logger.info("Point query selected")
+                logger.error("Point query selected")
                 sql = point_query(**query_params)
             
             case CONUSState():
-                logger.info("State query selected")
+                logger.error("State query selected")
                 sql = state_query(**query_params)
 
         with psycopg.connect(self.postgres_connection_string) as conn:
@@ -244,6 +289,7 @@ class PostGISRasterInterface:
         if len(results) == 0:
             raise ValueError("No data retrieved from database.")
         
+        logger.error(f"got {len(timestamps)} timestamps")
         match shape:
             case CONUSPoint():
                 da = floats_to_da(
