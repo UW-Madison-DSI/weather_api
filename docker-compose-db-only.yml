@@ -6,9 +6,14 @@ services:
     container_name: weather_api_postgis_db
     restart: unless-stopped
     env_file:
-        - .env
-    ports:
-      - "5432:5432"
+      - .env
+    environment:
+      - AWS_ACCESS_KEY_ID=${MYS3_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${MYS3_SECRET_ACCESS_KEY}
+      - AWS_S3_ENDPOINT=${MYS3_S3_ENDPOINT}
+      - AWS_DEFAULT_REGION=${MYS3_DEFAULT_REGION}
+      - AWS_VIRTUAL_HOSTING=${MYS3_VIRTUAL_HOSTING}
+      - AWS_BUCKET_NAME=${MYS3_BUCKET_NAME}
     volumes:
       - ${LOCAL_DATABASE_FOLDER}:/var/lib/postgresql/data
     healthcheck:
@@ -17,6 +22,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    ports:
+      - "5432:5432"
 
 volumes:
   pgdata:

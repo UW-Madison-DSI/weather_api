@@ -6,7 +6,6 @@ import numpy as np
 import xarray as xr
 from typing import Optional
 from dask.distributed import Client
-from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
@@ -18,92 +17,14 @@ from weather_api.s3 import S3Interface
 logger = logging.getLogger(__name__)
 
 
-@contextmanager
-def anonymous_s3fs_env():
-    """
-    Clear AWS environment variables temporarily, then restore.
-    """
-    # List of environment variables to clear
-    aws_vars = [
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_S3_ENDPOINT",
-        "AWS_DEFAULT_REGION",
-        "AWS_VIRTUAL_HOSTING",
-        "S3_BUCKET_NAME"
-    ]
-
-    # Save current values
-    original_env = {var: os.environ.get(var) for var in aws_vars}
-
-    # Clear them
-    for var in aws_vars:
-        os.environ.pop(var, None)
-
-    try:
-        yield
-    finally:
-        # Restore original values
-        for var, value in original_env.items():
-            if value is not None:
-                os.environ[var] = value
-
-
 async def get_anon_async_fs():
     """
     Returns an anonymous, asynchronous s3fs instance.
     """
-    fs = s3fs.S3FileSystem(
-        anon=True,
-        client_kwargs={
-            # 'endpoint_url': 'https://noaa-hrrr-bdp-pds.s3.amazonaws.com', # 'https://s3.amazonaws.com',  # s3://noaa-hrrr-bdp-pds/
-            # 'region_name' 'us-east-1',
-            'endpoint_url': 'https://hrrrzarr.s3.amazonaws.com',
-            'region_name': 'us-west-1', 
-        },
-        config_kwargs={
-            #'s3': {'addressing_style': 'path'}
-            's3': {'addressing_style': 'virtual'}
-        }
-    )
+    fs = s3fs.S3FileSystem(anon=True)
     fs.asynchronous=True
     return fs
-
-
-# async def async_conus_var(
-#     var: HRRRVar, 
-#     timestamp: datetime,
-#     fs: s3fs.S3FileSystem | None = None,
-# ) -> xr.Dataset | None:
-#     """
-#     Fetch variable analysis data for whole CONUS
-#     :param var: varname str
-#     :param timestamp: datetime (assume UTC)
-#     """
-#     if not var.calculated:
-#         try:
-#             ds = await async_conus_hrrr_zarr_var(
-#                 var=var, 
-#                 timestamp=timestamp, 
-#                 fs=fs, 
-#             )
-#         except Exception as e:
-#             logger.error(f"Error fetching {var} : {e}")
-#             ds = None
-    
-#     else:
-#         dependent_var_dses = []
-#         for dependent_var in var.dependent_vars:
-#             dependent_var_ds = await async_conus_hrrr_zarr_var(
-#                     var=dependent_var, 
-#                     timestamp=timestamp, 
-#                     fs=fs, 
-#                 )
-#             dependent_var_dses.append(dependent_var_ds)
-#         ds = calculate(var=var, dependent_var_dses=dependent_var_dses)
-
-#     return ds
+ 
 
 async def async_conus_var(
     var: HRRRVar, 
@@ -169,6 +90,9 @@ async def async_conus_hrrr_zarr_var(
         hrrr_attrs = {
             "hrrr_var": var.name,
             "hrrr_var_level": var.level,
+            "hrrr_year": timestamp.strftime("%Y"),
+            "hrrr_month": timestamp.strftime("%m"),
+            "hrrr_day": timestamp.strftime("%d"),
             "hrrr_hour": hour
         }
         ds = ds.assign_coords(time=[np.datetime64(timestamp, "ns")])
@@ -180,82 +104,6 @@ async def async_conus_hrrr_zarr_var(
         return None
     
 
-# async def async_conus_hrrr_zarr_var(
-#     var: HRRRVar, 
-#     timestamp: datetime,
-#     fs: s3fs.S3FileSystem | None = None,
-# ) -> xr.Dataset | None:
-#     """
-#     Fetch given HRRR variable analysis data for whole CONUS from Zarr store on S3.
-#     :param var: varname str
-#     :param timestamp: datetime (assume UTC)
-#     :param fs: specific s3fs filesystem object to use, specifying None (the default) uses anonymous s3 access
-#     """
-#     if not fs:
-#         with anonymous_s3fs_env():
-#             fs = s3fs.S3FileSystem(
-#                 anon=True,
-#                 client_kwargs={
-#                     'endpoint_url': 'https://s3.amazonaws.com',
-#                     'region_name': 'us-east-1' # HRRR is typically here
-#                 },
-#                 config_kwargs={
-#                     's3': {'addressing_style': 'path'}
-#                 }
-#             )
-
-#     date = timestamp.strftime("%Y%m%d")
-#     year = timestamp.strftime("%Y")
-#     month = timestamp.strftime("%m")
-#     day = timestamp.strftime("%d")
-#     hour = timestamp.strftime("%H")
-#     url1 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # data
-#     url2 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # coords
-#     file1 = s3fs.S3Map(url1, s3=fs)
-#     file2 = s3fs.S3Map(url2, s3=fs)
-
-#     def load_zarr_from_s3():
-#         return xr.open_mfdataset(
-#             [file1, file2], 
-#             engine='zarr', 
-#             chunks={},
-#             )
-    
-#     try:
-#         loop = asyncio.get_running_loop()
-#         ds = await loop.run_in_executor(None, load_zarr_from_s3)
-
-#     except Exception as e:
-#         logger.error(f"Failure to extract data for HRRR variable={var.value}, time={year}-{month}-{day}:{hour}Z, S3 urls: {url1}, {url2}")
-#         return None
-
-#     hrrr_attrs=dict(
-#         hrrr_var=var.name,
-#         hrrr_var_level=var.level,
-#         hrrr_var_units=var.units,
-#         hrrr_year=year,
-#         hrrr_month=month,
-#         hrrr_day=day,
-#         hrrr_hour=hour
-#     )
-#     ds = ds.assign_coords(time=[np.datetime64(timestamp, "ns")])
-#     ds[var] = ds[var].astype("float32").assign_attrs(hrrr_attrs)
-#     return ds.assign_attrs(hrrr_attrs)
-
-
-# async def run_async_conus_var(
-#     var: HRRRVar, 
-#     missing_timestamps: list[datetime]
-# ) -> dict[str, xr.DataArray]:
-#     """download multiple zarr files simulatenously"""
-#     results = await asyncio.gather(
-#         *[asyncio.create_task(async_conus_var(var=var, timestamp=timestamp)) for timestamp in missing_timestamps]
-#     )
-#     missing_files_downloaded_from_hrrrzarr = {k: v for k, v in dict(zip(missing_timestamps, results)).items() if v is not None}
-#     logger.critical(f"{list(missing_files_downloaded_from_hrrrzarr.keys())=}")
-#     return missing_files_downloaded_from_hrrrzarr
-
-
 async def run_async_conus_var(
     var: HRRRVar, 
     missing_timestamps: list[datetime],
@@ -263,17 +111,18 @@ async def run_async_conus_var(
 ) -> dict[datetime, xr.Dataset]:
     """
     Executes multiple downloads with a semaphore to prevent crashing.
+    returns dictionary of timestamps and retrieved datasets - if a fetch fails, that timestamp and dataset are not included.
+    that might happen if the dataset is not present in the hrrrzarr s3 archive for example.
     """
     fs = await get_anon_async_fs()
     semaphore = asyncio.Semaphore(concurrency_limit)
 
-    async def sem_task(ts):
+    async def sem_task(timestamp: datetime) -> xr.Dataset | None:
         async with semaphore:
-            return await async_conus_var(var, ts, fs)
+            return await async_conus_var(var=var, timestamp=timestamp, fs=fs)
 
-    tasks = [sem_task(ts) for ts in missing_timestamps]
+    tasks = [sem_task(timestamp) for timestamp in missing_timestamps]
     results = await asyncio.gather(*tasks)
-    
     return {
         ts: ds for ts, ds in zip(missing_timestamps, results) if ds is not None
     }

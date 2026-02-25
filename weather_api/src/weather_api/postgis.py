@@ -1,4 +1,5 @@
 import os
+import shutil
 import psycopg
 import logging
 import rioxarray
@@ -72,6 +73,9 @@ class PostGISRasterInterface:
         """
         if not connection_string:
             connection_string = ConnectionString(postgres_host=postgres_host)
+
+        self.raster2pgsql_path = shutil.which("raster2pgsql")
+        self.psql_path = shutil.which("psql")
         self.postgres_connection_string = connection_string.string()
         self.tile = tile
         self.tile_size = f"{self.tile}x{self.tile}"
@@ -94,9 +98,11 @@ class PostGISRasterInterface:
                 "a", # append to existing table
                 "R", # register raster as outdb
                 "I", # create spatial index
+                # "M",  #vacuum analyze after load
+                # "C",  #use standard raster constraints
             ]
         flags_str = " -" +" -".join(raster2pgql_flags)
-        return f'raster2pgsql -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | psql -d {self.postgres_connection_string}'
+        return f'{self.raster2pgsql_path} -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | {self.psql_path} -d {self.postgres_connection_string}'
     
     def raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
         check_exists_query = f"""
@@ -146,15 +152,35 @@ class PostGISRasterInterface:
         """
         cmd = self._raster2pgsql_command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
         file_name = Path(geotiff_path).name
-        logger.info(f"running raster2pgsql with (db connection string redacted): {cmd.split("|")[0]}")
-        completed_process = subprocess.run(cmd, capture_output=True, text=True, shell=True)
-        logger.info(f"raster2pgsql stdout: {completed_process.stdout.strip()}")
-        logger.info(f"raster2pgsql stderr: {completed_process.stderr.strip()}")
-        logger.info(f"raster2pgsql returncode: {completed_process.returncode}")
-        if completed_process.returncode != 0:
-            logger.error(f"file not uploaded to DB: {completed_process.returncode=} {completed_process.stdout.strip()=} {completed_process.stderr.strip()=}")
+        custom_env = os.environ.copy()
+        custom_env = dict(
+            AWS_ACCESS_KEY_ID=os.environ.get("MYS3_ACCESS_KEY_ID"),
+            AWS_SECRET_ACCESS_KEY=os.environ.get("MYS3_SECRET_ACCESS_KEY"),
+            AWS_S3_ENDPOINT=os.environ.get("MYS3_S3_ENDPOINT"),
+            AWS_DEFAULT_REGION=os.environ.get("MYS3_DEFAULT_REGION"),
+            AWS_VIRTUAL_HOSTING=os.environ.get("MYS3_VIRTUAL_HOSTING"),
+            AWS_BUCKET_NAME=os.environ.get("MYS3_BUCKET_NAME"),
+            #GDAL_DISABLE_READDIR_ON_OPEN="YES"
+        )
+        logger.info(f"running raster2pgsql with command: {cmd.split('postgresql')[0]} <connection_string>")
+        completed_process = subprocess.run(
+            cmd, 
+            env=custom_env,
+            capture_output=True, 
+            text=True, 
+            shell=True
+        )
+        if completed_process.returncode != 0 or completed_process.stderr.startswith("ERROR"):
+            logger.error(f"S3 raster not registered in PostGIS DB!") 
+            logger.error(f"raster2pgsql stdout: {completed_process.stdout.strip()}")
+            logger.error(f"raster2pgsql stderr: {completed_process.stderr.strip()}")
+            logger.error(f"raster2pgsql returncode: {completed_process.returncode}")
             return None
+        
+        else:
+            logger.info(f"S3 raster successfully registered in postGIS for {geotiff_path}")
 
+        # update raster register table row with timepoint and data_var
         update_raster_table_values_sql = f"""
         UPDATE {self.schema_name}.{self.table_name} 
         SET timepoint = '{timepoint.isoformat()}', 
@@ -165,9 +191,9 @@ class PostGISRasterInterface:
                 try:
                     cur.execute(update_raster_table_values_sql)
                     conn.commit()
-                    logger.error(f"uploaded to s3: {geotiff_path} ")
+                    logger.info(f"updated raster register table for: {geotiff_path}")
                 except Exception as e:
-                    logger.error("rolling back - raster upload to postGIS failed: {e}")
+                    logger.error("rolling back - raster register table update in postGIS failed: {e}")
                     conn.rollback()
     
 

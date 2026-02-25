@@ -30,7 +30,7 @@ class S3Interface:
     ) -> None:
         self.s3_client = s3_endpoint_client(s3_access_key=s3_access_key, s3_secret=s3_secret, s3_endpoint_url=s3_endpoint_url)
         if not s3_bucket_name:
-            s3_bucket_name = os.environ.get("S3_BUCKET_NAME")
+            s3_bucket_name = os.environ.get("MYS3_BUCKET_NAME")
         self.bucket = s3_bucket_name
 
     def upload(
@@ -93,18 +93,18 @@ def s3_endpoint_client(
     Get s3 client confirugred by environment varialbles AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_ENDPOINT_URL
     """
     if not s3_access_key:
-        s3_access_key = os.environ.get("AWS_ACCESS_KEY_ID")
+        s3_access_key = os.environ.get("MYS3_ACCESS_KEY_ID")
     if not s3_secret:
-        s3_secret = os.environ.get("AWS_SECRET_ACCESS_KEY")
+        s3_secret = os.environ.get("MYS3_SECRET_ACCESS_KEY")
     if not s3_endpoint_url:
-        s3_endpoint_url = "https://" + os.environ.get("AWS_S3_ENDPOINT")
+        s3_endpoint_url = "https://" + os.environ.get("MYS3_S3_ENDPOINT")
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
     )   
     
     # handle the string "FALSE" / "False" explicitly
-    use_virtual_host = os.environ.get("AWS_VIRTUAL_HOSTING", "False").upper() == "TRUE"
+    use_virtual_host = os.environ.get("MYS3_VIRTUAL_HOSTING", "False").upper() == "TRUE"
     
     # If virtual hosting is FALSE, we force 'path' style.
     s3_config = BotoCoreConfig(
@@ -150,13 +150,15 @@ def upload_dataset_to_s3(
             int(x) for x in 
             (ds.attrs["hrrr_year"], ds.attrs["hrrr_month"], ds.attrs["hrrr_day"], ds.attrs["hrrr_hour"])
         ]
-        timestamp = datetime(year, month, day, hour)
+        logger.info(f"determining s3 timestamp from hrrr metadata: {year=}, {month=}, {day=}, {hour=}")
+        timestamp = datetime(year=year, month=month, day=day, hour=hour)
     if not bucket_name:
-        bucket_name = os.environ.get("S3_BUCKET_NAME")
+        bucket_name = os.environ.get("MYS3_BUCKET_NAME")
 
-    logger.debug(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
-
+    logger.info(f"sanitizing: {var=} {timestamp=}")
     ds_raster = sanitize_data_for_serialization(ds=ds)
+
+    logger.info(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
     with BytesIO() as buffer:
         ds_raster.rio.to_raster(
             buffer, 
@@ -169,19 +171,19 @@ def upload_dataset_to_s3(
                 for x in [
                     # "AWS_ACCESS_KEY_ID", 
                     # "AWS_SECRET_ACCESS_KEY",
-                    "AWS_S3_ENDPOINT",
-                    "AWS_DEFAULT_REGION",
-                    "AWS_VIRTUAL_HOSTING",
-                    "S3_BUCKET_NAME",
+                    "MYS3_S3_ENDPOINT",
+                    "MYS3_DEFAULT_REGION",
+                    "MYS3_VIRTUAL_HOSTING",
+                    "MYS3_BUCKET_NAME",
                 ]
             }
-            logger.debug(f"{aws_config_values=}")
+            logger.info(f"{aws_config_values=}")
             object_name = s3_object_name(var=var, timestamp=timestamp)
-            logger.debug(f"{object_name=}")
+            logger.info(f"{object_name=}")
             
             buckets_response = s3_client.list_buckets()
             buckets_list = [bucket["Name"] for bucket in buckets_response["Buckets"]]
-            logger.debug(f"{buckets_list=}")
+            logger.info(f"{buckets_list=}")
             
             _ = s3_client.upload_fileobj(buffer, bucket_name, object_name)
             if full_url:
@@ -277,12 +279,12 @@ def full_s3_url(
     i.e. https://<s3_endpoint>/<bucket>/<key> or for postgis: /vsis3/<bucket>/<key>
     """
     if not s3_bucket_name:
-        s3_bucket_name = os.environ.get("S3_BUCKET_NAME")
+        s3_bucket_name = os.environ.get("MYS3_BUCKET_NAME")
 
     # endpoint_url = os.environ.get("S3_ENDPOINT_URL")
     # if for_postgis:
     #     endpoint_url = "/vsis3"
-    endpoint_url = os.environ.get("AWS_S3_ENDPOINT")
+    endpoint_url = os.environ.get("MYS3_S3_ENDPOINT")
     if for_postgis:
         endpoint_url = "/vsis3"
     
@@ -334,7 +336,8 @@ def sanitize_data_for_serialization(ds) -> xr.Dataset:
     """
     ds_raster = ds.copy()
     nonserializable_data_vars = ["forecast_reference_time", "forecast_period", "height", "pressure"]
-    for data_var in nonserializable_data_vars:
+    nonserializable_and_present_data_vars = [data_var for data_var in ds.data_vars if data_var in nonserializable_data_vars]
+    for data_var in nonserializable_and_present_data_vars:
         try:
             ds_raster.attrs[data_var] = int(ds_raster[data_var].data)
             ds_raster = ds_raster.drop_vars(data_var)

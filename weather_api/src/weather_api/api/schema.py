@@ -5,16 +5,19 @@ import logging
 import pandas as pd
 from pathlib import Path
 from fastapi import Query
-from datetime import datetime, UTC
 from datetime import timezone
+from dotenv import load_dotenv
+from datetime import datetime, UTC
 from typing import Annotated, Optional
 from pydantic import BaseModel, Field, model_validator
 
-from weather_api.config import load_config
+# from weather_api.config import load_config
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 
 
+load_dotenv()
 logger = logging.getLogger(__name__)
+
 
 class EPSGBounds:
     def __init__(self, csv_path: Path | None = None, delimiter: str = "|") -> None:
@@ -36,8 +39,9 @@ class EPSGBounds:
         return bounds["min_lon"], bounds["max_lon"], bounds["min_lat"], bounds["max_lat"], 
 
 
-CONFIG = load_config()
-EPSG_BOUNDS = EPSGBounds(CONFIG.epsg_definitions_csv_path)
+# CONFIG = load_config()
+# EPSG_BOUNDS = EPSGBounds(CONFIG.epsg_definitions_csv_path)
+EPSG_BOUNDS = EPSGBounds(Path(os.environ.get("EPSG_DEFINITIONS_CSV_PATH")))
 
 
 class CONUSPoint(BaseModel):

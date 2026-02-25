@@ -1,6 +1,6 @@
 [project]
 authors = [{name = "Iain McConnell", email = "ilmcconnell@github.id"}]
-dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4"]
+dependencies = [ "psycopg[binary]>=3.2.9,<4", "nest-asyncio"]
 description = "Download HRRR data from AWS S3, reformat to GeoTIFF, index in PostGIS, serve via API endpoint"
 name = "weather_api"
 requires-python = ">= 3.13"
