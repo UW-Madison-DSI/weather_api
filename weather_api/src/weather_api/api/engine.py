@@ -1,12 +1,15 @@
+import json
 import logging
 import rioxarray  # required for .rio.to_raster GeoTIFF support
 import xarray as xr
 from io import BytesIO
 from typing import Literal
 from fastapi import HTTPException
+from dask.distributed import Client
 from fastapi.responses import Response
 
 from weather_api.s3 import S3Interface
+from weather_api.hrrr.schema import HRRRVar
 from weather_api.hrrr.data import fetch_data
 from weather_api.postgis import PostGISRasterInterface
 from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest
@@ -20,6 +23,7 @@ def get_data(
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     output_format: Literal["json", "netcdf", "geotiff"],
+    dask_client: Client,
 ) -> xr.DataArray:
     """
     Fetch and subset HRRR data based on the request and shape.
@@ -27,16 +31,38 @@ def get_data(
     :param shape: Point, BoundingBox, or CONUSState object to subset.
     :return: Subsetted xarray DataArray.
     """
-    result_da = fetch_data(
-        var=request.var,
-        shape=request.shape(),
-        export_epsg=request.epsg,
-        start_timestamp=request.timestamp,
-        end_timestamp=request.timestamp_end,
-        postgis=postgis,
-        s3=s3
-    )
-    return format_result_da(result_da=result_da, output_format=output_format)
+    if request.var.value == "ALL":
+        all_vars = [v for v in HRRRVar if v != 'ALL']
+        var_das = {} 
+        for var in all_vars:
+            var_das[var] = fetch_data(
+                var=var,
+                shape=request.shape(),
+                export_epsg=request.epsg,
+                start_timestamp=request.timestamp,
+                end_timestamp=request.timestamp_end,
+                postgis=postgis,
+                s3=s3,
+                dask_client=dask_client
+            )
+        attrs = {
+            "hrrr_vars": json.dumps({k.value: v.attrs for k, v in var_das.items()})
+        }
+        result_da = xr.concat(var_das.values(), dim=[k.value for k in var_das.keys()]).rename({"concat_dim": "HRRRVar"}).rename("ALL")
+        result_da.attrs = attrs
+        return format_result_da(result_da=result_da, output_format=output_format)
+    else:
+        result_da = fetch_data(
+            var=request.var,
+            shape=request.shape(),
+            export_epsg=request.epsg,
+            start_timestamp=request.timestamp,
+            end_timestamp=request.timestamp_end,
+            postgis=postgis,
+            s3=s3,
+            dask_client=dask_client
+        )
+        return format_result_da(result_da=result_da, output_format=output_format)
     
 
 def format_result_da(result_da, output_format: Literal["json", "netcdf", "geotiff"]) -> bytes | dict:

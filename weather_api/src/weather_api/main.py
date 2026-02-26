@@ -1,22 +1,23 @@
 import os
 import hashlib
 import logging
+from dask.distributed import Client
+from typing import Annotated, Literal
+from fastapi.security import APIKeyHeader
 from fastapi import (
     FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
 )
-from fastapi.security import APIKeyHeader
-from typing import Annotated, Literal
 
 from weather_api.s3 import S3Interface
-from weather_api.config import load_config
 from weather_api.api.engine import get_data
 from weather_api.postgis import PostGISRasterInterface
+from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 
 app = FastAPI()
-
-
+# dask_client = Client(threads_per_worker=1, memory_limit="2GB")
+dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
 
 log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
 logging.basicConfig(
@@ -65,7 +66,8 @@ def point(
         request=request, 
         postgis=postgis,
         s3=s3,
-        output_format=output_format
+        output_format=output_format,
+        dask_client=dask_client
     )
 
 
@@ -81,7 +83,8 @@ def boundingbox(
         request=request, 
         postgis=postgis,
         s3=s3,
-        output_format=output_format
+        output_format=output_format,
+        dask_client=dask_client
     )
 
 
@@ -97,7 +100,8 @@ def state(
         request=request, 
         postgis=postgis,
         s3=s3,
-        output_format=output_format
+        output_format=output_format,
+        dask_client=dask_client
     )
 
 app.include_router(protected_router)

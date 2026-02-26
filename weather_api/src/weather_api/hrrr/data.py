@@ -42,9 +42,10 @@ async def async_conus_var(
     dep_dses = await asyncio.gather(*tasks)
     
     if any(d is None for d in dep_dses):
+        logging.error(f"failed to fetch dependent var for calculated HRRRVar")
         return None
         
-    return calculate(var=var, dependent_var_dses=dep_dses)
+    return calculate(var=var, dependent_var_dses=dep_dses, timestamp=timestamp)
     
 
 async def async_conus_hrrr_zarr_var(
@@ -63,8 +64,8 @@ async def async_conus_hrrr_zarr_var(
     url_data = f'{base_path}/{var.level}'
     url_coords = base_path
 
-    logger.critical(f"{url_data=}")
-    logger.critical(f"{url_coords=}")
+    logger.debug(f"{url_data=}")
+    logger.debug(f"{url_coords=}")
 
     try:
         # S3Map in s3fs supports async filesystems
@@ -84,7 +85,7 @@ async def async_conus_hrrr_zarr_var(
         loop = asyncio.get_running_loop()
         ds = await loop.run_in_executor(None, _open)
 
-        logger.critical(f"{ds=}")
+        logger.debug(f"{ds=}")
 
         # Metadata Attachment
         hrrr_attrs = {
@@ -163,7 +164,7 @@ def upload_missing_data_to_s3_and_db(
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
     s3: S3Interface,
-    client: Client | None = None,
+    dask_client: Client | None = None,
     max_workers: int | None = None
 ) -> list[datetime]:
     """
@@ -181,8 +182,8 @@ def upload_missing_data_to_s3_and_db(
     :return: list of timestamps of files for var available in DB either pre-existing or successfully (downloaded from HRRR, uploaded to S3, and) registered in the raster DB
     """
     # config dask
-    if not client:
-        client = Client(threads_per_worker=1, memory_limit="2GB")
+    if not dask_client:
+        dask_client = Client(threads_per_worker=1, memory_limit="2GB")
     
     if not max_workers:
         max_workers = max(1, os.cpu_count())
@@ -220,10 +221,11 @@ def fetch_data(
     var: HRRRVar, 
     start_timestamp: datetime, 
     end_timestamp: datetime,
-    shape: CONUSState| BoundingBox | Point, 
+    shape: CONUSState | BoundingBox | Point, 
     postgis: PostGISRasterInterface,
     s3: S3Interface,
-    export_epsg: int = 4236
+    dask_client: Client,
+    export_epsg: int = 4236,
 ) -> xr.DataArray | None:
     """
     fetch specific data from the database
@@ -240,7 +242,8 @@ def fetch_data(
         var=var, 
         timestamps=timestamps, 
         postgis=postgis, 
-        s3=s3
+        s3=s3,
+        dask_client=dask_client,
     )
     if available_timestamps:
         logger.error(f"{var} data available in postgis for {available_timestamps}")

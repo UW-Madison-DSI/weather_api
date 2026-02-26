@@ -171,7 +171,10 @@ class PostGISRasterInterface:
             text=True, 
             shell=True
         )
-        if completed_process.returncode != 0 or completed_process.stderr.startswith("ERROR"):
+        logger.info(f"raster2pgsql stdout: {completed_process.stdout.strip()}")
+        logger.info(f"raster2pgsql stderr: {completed_process.stderr.strip()}")
+        logger.info(f"raster2pgsql returncode: {completed_process.returncode}")
+        if completed_process.returncode != 0 or 'ERROR' in completed_process.stderr:
             logger.error(f"S3 raster not registered in PostGIS DB!") 
             logger.error(f"raster2pgsql stdout: {completed_process.stdout.strip()}")
             logger.error(f"raster2pgsql stderr: {completed_process.stderr.strip()}")
@@ -209,10 +212,10 @@ class PostGISRasterInterface:
                 with conn.cursor() as cur:
                     # Apply PostGIS raster constraints, replaces raster2pgsql -C flag
                     # create check constraints for SRID, scale, etc.
-                    logger.error("Applying/refreshing raster constraints...")
-                    cur.execute(
-                        f"SELECT AddRasterConstraints('{self.table_name}'::name, 'rast'::name);"
-                    )
+                    # logger.error("Applying/refreshing raster constraints...")
+                    # cur.execute(
+                    #     f"SELECT AddRasterConstraints('{self.table_name}'::name, 'rast'::name);"
+                    # )
                     # Ensure spatial index exists, replaces raster2pgsql '-I' flag. 
                     # named index so 'IF NOT EXISTS' works
                     index_name = f"{self.table_name}_spatial_idx"
@@ -237,7 +240,7 @@ class PostGISRasterInterface:
                     #     )
                     # )
 
-            logger.error("Maintenance complete.")
+            logger.error("POSTGIS raster table maintenance complete.")
 
         except Exception as e:
             logger.error(f"Maintenance failed: {e}")

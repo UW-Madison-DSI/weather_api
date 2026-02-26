@@ -1,5 +1,6 @@
 import numpy as np
 import xarray as xr
+from datetime import datetime
 
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.s3 import sanitize_data_for_serialization
@@ -84,7 +85,7 @@ def wind_direction_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
     return wind_direction_ds
 
 
-def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset]) -> xr.Dataset:
+def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset], timestamp: datetime) -> xr.Dataset:
     """
     Calculate the variable from its dependent variables.
     :param dependent_var_dses: list of xarray Datasets for dependent variables
@@ -92,16 +93,29 @@ def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset]) -> xr.Dataset:
     """
     if not var.calculated:
         raise ValueError(f"{var.value} is not a calculated variable.")
+
+    hrrr_attrs = {
+        "hrrr_var": var.name,
+        "hrrr_var_level": var.level,
+        "hrrr_year": timestamp.strftime("%Y"),
+        "hrrr_month": timestamp.strftime("%m"),
+        "hrrr_day": timestamp.strftime("%d"),
+        "hrrr_hour": timestamp.strftime("%H"),
+    }
     
     if var.value == "WSPD":
         u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
         v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
-        return wind_speed_from_ds(u=u, v=v)
+        da = wind_speed_from_ds(u=u, v=v)
+        da.attrs = da.attrs | hrrr_attrs
+        return da
     
     elif var.value == "WDIR":
         u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
         v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
-        return wind_direction_from_ds(u=u, v=v)
+        da = wind_direction_from_ds(u=u, v=v)
+        da.attrs = da.attrs | hrrr_attrs
+        return da
     
     else:
         raise NotImplementedError(f"Calculation for {var.value} is not implemented.")

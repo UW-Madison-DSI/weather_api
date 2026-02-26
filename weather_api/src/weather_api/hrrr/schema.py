@@ -114,6 +114,7 @@ class HRRRVar(StrEnum):
     SOILW = "SOILW"
     WSPD = "WSPD"
     WDIR = "WDIR"
+    ALL = "ALL"
 
     @property
     def level(self) -> HRRRLevel:
@@ -121,15 +122,15 @@ class HRRRVar(StrEnum):
         Get the level of the variable.
         :return: level of the variable
         """
-        return VALID_HRRR_LEVELS[self.value]
+        return VALID_HRRR_LEVELS.get(self.value, None)
     
     @property
     def units(self) -> str:
-        return VALID_HRRR_UNITS[self.value]
+        return VALID_HRRR_UNITS.get(self.value, None)
     
     @property
     def long_name(self) -> str:
-        return HRRR_LONG_NAMES[self.value]
+        return HRRR_LONG_NAMES.get(self.value, None)
 
     @property
     def calculated(self) -> bool:
