@@ -28,11 +28,13 @@ class S3Interface:
         s3_secret: str | None = None,
         s3_endpoint_url: str | None = None,
         s3_bucket_name: str | None = None,
+        geotiff_tile: int = 128
     ) -> None:
         self.s3_client = s3_endpoint_client(s3_access_key=s3_access_key, s3_secret=s3_secret, s3_endpoint_url=s3_endpoint_url)
         if not s3_bucket_name:
             s3_bucket_name = os.environ.get("MYS3_BUCKET_NAME")
         self.bucket = s3_bucket_name
+        self.geotiff_tile = geotiff_tile
 
     def upload(
         self, 
@@ -57,7 +59,8 @@ class S3Interface:
             timestamp=timestamp,
             bucket_name=bucket_name,
             full_url=full_url,
-            for_postgis=for_postgis
+            for_postgis=for_postgis,
+            geotiff_tile=self.geotiff_tile
         )
     
     async def async_upload(self, **kwargs) -> str | None:
@@ -136,6 +139,7 @@ def upload_dataset_to_s3(
     bucket_name: str | None = None,
     full_url: bool = True,
     for_postgis: bool = True,
+    geotiff_tile: int = 128,
 ) -> str | None:
     """
     upload dataset to s3 without writing to disk locally
@@ -167,21 +171,14 @@ def upload_dataset_to_s3(
         ds_raster.rio.to_raster(
             buffer, 
             driver="GTiff",
+            tiled=True,              # allow openin just a tile of data, not whole file
+            blockxsize=geotiff_tile, # Match PostGIS raster2pgsql tile (-t) size
+            blockysize=geotiff_tile,
+            compress="LZW",          # Standard, lossless, and fast
+            predictor=3              # optimize compression for float32
         )
         buffer.seek(0)
         try:
-            aws_config_values = {
-                x: os.environ.get(x) 
-                for x in [
-                    # "AWS_ACCESS_KEY_ID", 
-                    # "AWS_SECRET_ACCESS_KEY",
-                    "MYS3_S3_ENDPOINT",
-                    "MYS3_DEFAULT_REGION",
-                    "MYS3_VIRTUAL_HOSTING",
-                    "MYS3_BUCKET_NAME",
-                ]
-            }
-            logger.info(f"{aws_config_values=}")
             object_name = s3_object_name(var=var, timestamp=timestamp)
             logger.info(f"{object_name=}")
             

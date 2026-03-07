@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from weather_api.s3 import S3Interface
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.hrrr.data import fetch_data
-from weather_api.postgis import PostGISRasterInterface
+from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest
 
 
@@ -32,6 +32,7 @@ def get_data(
     :return: Subsetted xarray DataArray.
     """
     if request.var.value == "ALL":
+        logger.info(f"processing ALL request")
         all_vars = [v for v in HRRRVar if v != 'ALL']
         var_das = {} 
         for var in all_vars:
@@ -52,6 +53,7 @@ def get_data(
         result_da.attrs = attrs
         return format_result_da(result_da=result_da, output_format=output_format)
     else:
+        logger.info(f"processing {request.var.value} request")
         result_da = fetch_data(
             var=request.var,
             shape=request.shape(),

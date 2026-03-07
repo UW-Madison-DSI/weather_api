@@ -4,27 +4,32 @@ import logging
 from dask.distributed import Client
 from typing import Annotated, Literal
 from fastapi.security import APIKeyHeader
+from logging.handlers import RotatingFileHandler
 from fastapi import (
     FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
 )
 
 from weather_api.s3 import S3Interface
 from weather_api.api.engine import get_data
-from weather_api.postgis import PostGISRasterInterface
+from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 
-app = FastAPI()
-# dask_client = Client(threads_per_worker=1, memory_limit="2GB")
-dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
-
 log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
 logging.basicConfig(
     level=log_level,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+logger.setLevel(log_level)
+log_formatter = logging.Formatter("%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s")
+file_handler = RotatingFileHandler(filename="./weatherapi.log", maxBytes=1e8, backupCount=5).setFormatter(log_formatter)
+stream_handler = logging.StreamHandler().setFormatter(log_formatter)
+logger.addHandler(stream_handler)
+logger.addHandler(file_handler)
+
+app = FastAPI()
+dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
 postgis = PostGISRasterInterface()
 s3 = S3Interface()
 

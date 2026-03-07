@@ -29,6 +29,7 @@ CREATE TABLE conus_raster_catalog (
     timepoint timestamptz,
     data_var TEXT, -- e.g., 'TMP', 'RH', 'WDIR'
     source_file TEXT,
+    created_at timestamptz DEFAULT now(), -- Automatically set on INSERT
     CONSTRAINT enforce_srid CHECK (ST_SRID(rast) = 990099)
 );
 

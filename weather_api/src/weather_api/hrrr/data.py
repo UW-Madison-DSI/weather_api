@@ -6,11 +6,12 @@ import numpy as np
 import xarray as xr
 from typing import Optional
 from dask.distributed import Client
+from tqdm.asyncio import tqdm_asyncio
 from datetime import datetime, timedelta
 
 from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
 from weather_api.hrrr.calculated import calculate
-from weather_api.postgis import PostGISRasterInterface
+from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.s3 import S3Interface
 
 
@@ -39,7 +40,7 @@ async def async_conus_var(
     
     # Fetch dependencies in parallel
     tasks = [async_conus_hrrr_zarr_var(dv, timestamp, fs) for dv in var.dependent_vars]
-    dep_dses = await asyncio.gather(*tasks)
+    dep_dses = await tqdm_asyncio.gather(*tasks)
     
     if any(d is None for d in dep_dses):
         logging.error(f"failed to fetch dependent var for calculated HRRRVar")
@@ -84,10 +85,6 @@ async def async_conus_hrrr_zarr_var(
 
         loop = asyncio.get_running_loop()
         ds = await loop.run_in_executor(None, _open)
-
-        logger.debug(f"{ds=}")
-
-        # Metadata Attachment
         hrrr_attrs = {
             "hrrr_var": var.name,
             "hrrr_var_level": var.level,
@@ -129,7 +126,7 @@ async def run_async_conus_var(
     }
 
 
-async def process_single_file(
+async def store_and_register_single_file(
     timestamp: datetime, 
     ds: xr.Dataset, 
     var: HRRRVar, 
@@ -137,7 +134,7 @@ async def process_single_file(
     postgis: PostGISRasterInterface
 ) -> datetime:
     """
-    Pipeline for a single HRRRVar ds/file: Upload then Register.
+    Pipeline for a single HRRRVar ds: Upload to S3 then register in postGIS.
     """
     try:
         s3_url = await s3.async_upload(ds=ds, var=var, timestamp=timestamp)
@@ -159,7 +156,25 @@ async def process_single_file(
         return None
     
 
-def upload_missing_data_to_s3_and_db(
+async def pipeline_single_timestamp(
+    ts: datetime, 
+    var: HRRRVar, 
+    fs: s3fs.S3FileSystem, 
+    s3: S3Interface, 
+    postgis: PostGISRasterInterface, 
+    semaphore: asyncio.Semaphore
+) -> datetime:
+    async with semaphore:
+        # download hrrrzarr data
+        ds = await async_conus_var(var=var, timestamp=ts, fs=fs)
+        if not ds: return None
+        
+        # store data in local s3, register in postgis
+        result = await store_and_register_single_file(ts, ds, var, s3, postgis)
+        return result
+
+
+async def upload_missing_data_to_s3_and_db(
     var: HRRRVar,
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
@@ -188,31 +203,27 @@ def upload_missing_data_to_s3_and_db(
     if not max_workers:
         max_workers = max(1, os.cpu_count())
 
-    missing_timestamps = [
-        timestamp for timestamp in timestamps
-        if not postgis.raster_data_exists(var=var, timestamp=timestamp)
-    ]
+    missing_timestamps = postgis.get_missing_timestamps(var=var, timestamps=timestamps)
+    if not missing_timestamps:
+        logger.info(f"all {len(timestamps)} request {var.value} time stamps in postGIS!")
+        return timestamps
+    
     existing_timestamps = [ts for ts in timestamps if ts not in missing_timestamps]
+    logger.info(f"{len(timestamps)} {var.value} time stamps requested")
+    logger.info(f"{len(missing_timestamps)} missing {var.value} time stamps: {missing_timestamps}")
+    logger.info(f"{len(existing_timestamps)} existing {var.value} time stamps: {existing_timestamps}")
 
-    missing_files_downloaded_from_hrrrzarr = asyncio.run(
-        run_async_conus_var(
-            var=var, 
-            missing_timestamps=missing_timestamps
-        )
-    )
-
-    async def run_uploads_and_registrations():
-        """helper function to coordinate S3 upload and postGIS registration"""
-        tasks = [
-            process_single_file(timestamp, ds, var, s3, postgis)
-            for timestamp, ds in missing_files_downloaded_from_hrrrzarr.items()
-        ]
-        # Run all pipelines in parallel
-        results = await asyncio.gather(*tasks)
-        return [ts for ts in results if ts is not None]
-
-    successful_timestamps = asyncio.run(run_uploads_and_registrations())
-    postgis.run_maintenance()
+    logger.info(f"Beginning HRRRzarr S3 download...")
+    fs = await get_anon_async_fs()
+    semaphore = asyncio.Semaphore(10) # number of concurrent download, upload, and registration, tasks
+    tasks = [
+        pipeline_single_timestamp(ts=ts, var=var, fs=fs, s3=s3, postgis=postgis, semaphore=semaphore) 
+        for ts in missing_timestamps
+    ]
+    successful_timestamps = []
+    for coro in asyncio.as_completed(tasks):
+        ts = await coro
+        if ts: successful_timestamps.append(ts)
 
     return sorted(existing_timestamps + successful_timestamps)
 
@@ -238,12 +249,14 @@ def fetch_data(
     """
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
-    available_timestamps = upload_missing_data_to_s3_and_db( 
-        var=var, 
-        timestamps=timestamps, 
-        postgis=postgis, 
-        s3=s3,
-        dask_client=dask_client,
+    available_timestamps = asyncio.run(
+        upload_missing_data_to_s3_and_db( 
+            var=var, 
+            timestamps=timestamps, 
+            postgis=postgis, 
+            s3=s3,
+            dask_client=dask_client,
+        )
     )
     if available_timestamps:
         logger.error(f"{var} data available in postgis for {available_timestamps}")

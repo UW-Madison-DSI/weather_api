@@ -39,7 +39,12 @@ services:
     volumes:
       - ./weather_api/src:/app/src
       - ./weather_api_data:/code/weather_api_data
-    command: ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80", "--reload"]
+    command: >
+      pixi run uvicorn src.weather_api.main:app 
+      --host 0.0.0.0 
+      --port 80 
+      --reload 
+      --log-level $UVICORN_LOG_LEVEL
     ports:
       - "80:80"
     networks:

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 from weather_api.api.schema import CONUSBoundingBox, CONUSPoint
+from weather_api.postgis.queries import point_query, bbox_query, state_query
 
 
 logger = logging.getLogger(__name__)
@@ -105,29 +106,59 @@ class PostGISRasterInterface:
         flags_str = " -" +" -".join(raster2pgql_flags)
         return f'{self.raster2pgsql_path} -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | {self.psql_path} -d {self.postgres_connection_string}'
     
-    def raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
-        check_exists_query = f"""
-            SELECT COUNT(1)
-            FROM public.conus_raster_catalog
-            WHERE 
-            data_var = '{var.value}'
-            AND timepoint = '{timestamp.isoformat()}';
+    def get_missing_timestamps(self, var: HRRRVar, timestamps: list[datetime]) -> list[datetime]:
         """
-        logger.info(f'{check_exists_query=}')
+        check if rasters exist for every timestamp for specified HRRRvar in postGIS, 
+        returns timestamps NOT found in postGIS
+        """
+        existing_timestamps_sql = sql.SQL("""
+            SELECT DISTINCT s.tp
+            FROM unnest(%s) AS s(tp)
+            JOIN {schema}.{table} r ON s.tp = r.timepoint
+            WHERE r.data_var = %s
+            GROUP BY s.tp
+            ORDER BY s.tp;
+        """).format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name)
+        )
         
         with psycopg.connect(self.postgres_connection_string) as conn:
             with conn.cursor() as cur:
                 try:
-                    cur.execute(check_exists_query)
+                    existing = cur.execute(existing_timestamps_sql, (timestamps, var.value)).fetchall()
+                    existing_set = {row[0] for row in existing}
+                    logger.info(f"check for existing retrieved {existing_set=}")
+                except psycopg.Error as e:
+                    conn.rollback()
+                    logging.error("unable to check for existing data with {e}")
+        
+        return [ts for ts in timestamps if ts not in existing_set]
+
+    def single_raster_data_exists(self, var: HRRRVar, timestamp: datetime) -> bool:
+        """check if a single timestamp exists for a single HRRRVar in postGIS"""
+        check_exists_query = sql.SQL("""
+            SELECT COUNT(1)
+            FROM {schema}.{table}
+            WHERE data_var = %s
+            AND timepoint = %s;
+        """).format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name)
+        )
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(check_exists_query, (var.value, timestamp))
                     result = cur.fetchone()
                     conn.commit()
 
                 except psycopg.Error as e:
                     conn.rollback()
-                    logger.warning(f"db query error, rolled back. Error: {e}")
+                    logger.warning(f"single_raster_data_exists db query error, rolled back. Error: {e}")
                     return False
 
-        logger.info(f'check_exists_query {result=}')
+        logger.info(f'single_raster_data_exists {result=}')
         try:
             data_exists = result[0]
             if data_exists:
@@ -139,7 +170,7 @@ class PostGISRasterInterface:
             data_exists = False
         logger.info(f"{data_exists=}")
         return data_exists
-        
+
     def register_raster(
         self, 
         geotiff_path: Path | str, 
@@ -151,6 +182,21 @@ class PostGISRasterInterface:
         upload outDB raster path to DB (i.e. from S3) and include data var and timing information about the data
         https://postgis.net/docs/using_raster_dataman.html
         """
+
+        delete_sql = sql.SQL("DELETE FROM {schema}.{table} WHERE data_var = %s AND timepoint = %s").format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name),
+        )
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(delete_sql, (data_var, timepoint))
+                    conn.commit()
+                    logger.info(f"old data removed for {data_var} at {timepoint}")
+                except psycopg.Error as e:
+                    conn.rollback()
+                    logger.info(f"couldn't remove old data for {data_var} at {timepoint} with error: {e}")
+
         cmd = self._raster2pgsql_command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
         file_name = Path(geotiff_path).name
         custom_env = os.environ.copy()
@@ -161,7 +207,7 @@ class PostGISRasterInterface:
             AWS_DEFAULT_REGION=os.environ.get("MYS3_DEFAULT_REGION"),
             AWS_VIRTUAL_HOSTING=os.environ.get("MYS3_VIRTUAL_HOSTING"),
             AWS_BUCKET_NAME=os.environ.get("MYS3_BUCKET_NAME"),
-            #GDAL_DISABLE_READDIR_ON_OPEN="YES"
+            GDAL_DISABLE_READDIR_ON_OPEN="YES"
         )
         logger.info(f"running raster2pgsql with command: {cmd.split('postgresql')[0]} <connection_string>")
         completed_process = subprocess.run(
@@ -185,27 +231,32 @@ class PostGISRasterInterface:
             logger.info(f"S3 raster successfully registered in postGIS for {geotiff_path}")
 
         # update raster register table row with timepoint and data_var
-        update_raster_table_values_sql = f"""
-        UPDATE {self.schema_name}.{self.table_name} 
-        SET timepoint = '{timepoint.isoformat()}', 
-            data_var = '{data_var.value}' 
-        WHERE source_file = '{file_name}';"""
+        update_raster_table_values_sql = sql.SQL("""
+            UPDATE {schema}.{table}
+            SET timepoint = %s,
+            data_var = %s
+            WHERE source_file = %s   
+        """).format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name)
+        )
         with psycopg.connect(self.postgres_connection_string) as conn:
             with conn.cursor() as cur:
                 try:
-                    cur.execute(update_raster_table_values_sql)
+                    cur.execute(update_raster_table_values_sql, (timepoint, data_var, file_name))
                     conn.commit()
                     logger.info(f"updated raster register table for: {geotiff_path}")
-                except Exception as e:
-                    logger.error("rolling back - raster register table update in postGIS failed: {e}")
+                except psycopg.Error as e:
                     conn.rollback()
+                    logger.error(f"rolling back - raster register table update in postGIS failed: {e}")
+                    
     
     def run_maintenance(self) -> None:
         """
         Finalizes the batch registration of rasters.
         Safe to run even if constraints or indexes already exist.
         """
-        logger.error(f"Running PostGIS maintenance on {self.schema_name}.{self.table_name}...")
+        logger.info(f"Running PostGIS maintenance on {self.schema_name}.{self.table_name}...")
 
         try:
             with psycopg.connect(self.postgres_connection_string, autocommit=True) as conn:
@@ -219,7 +270,7 @@ class PostGISRasterInterface:
                     # Ensure spatial index exists, replaces raster2pgsql '-I' flag. 
                     # named index so 'IF NOT EXISTS' works
                     index_name = f"{self.table_name}_spatial_idx"
-                    logger.error(f"Ensuring GIST index {index_name} exists...")
+                    logger.info(f"Ensuring GIST index {index_name} exists...")
                     cur.execute(
                         sql.SQL("""
                             CREATE INDEX IF NOT EXISTS {index} 
@@ -240,7 +291,7 @@ class PostGISRasterInterface:
                     #     )
                     # )
 
-            logger.error("POSTGIS raster table maintenance complete.")
+            logger.info("POSTGIS raster table maintenance complete.")
 
         except Exception as e:
             logger.error(f"Maintenance failed: {e}")
@@ -262,18 +313,18 @@ class PostGISRasterInterface:
             export_epsg=export_epsg,
         )
 
-        logger.error(f"{query_params=}")
+        logger.info(f"{query_params=}")
         match shape:
             case CONUSBoundingBox():
-                logger.error("BBox query selected")
+                logger.info("BBox query selected")
                 sql = bbox_query(**query_params)
                 
             case CONUSPoint():
-                logger.error("Point query selected")
+                logger.info("Point query selected")
                 sql = point_query(**query_params)
             
             case CONUSState():
-                logger.error("State query selected")
+                logger.info("State query selected")
                 sql = state_query(**query_params)
 
         with psycopg.connect(self.postgres_connection_string) as conn:
@@ -281,7 +332,7 @@ class PostGISRasterInterface:
                 try:
                     cur.execute(sql)
                     results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
-                    logger.error(f"pulled {len(results)} postgis query results")
+                    logger.info(f"pulled {len(results)} postgis query results")
                     conn.commit()
                 
                 except psycopg.Error as e:
@@ -292,7 +343,7 @@ class PostGISRasterInterface:
         if len(results) == 0:
             raise ValueError("No data retrieved from database.")
         
-        logger.error(f"got {len(timestamps)} timestamps")
+        logger.info(f"got {len(timestamps)} timestamps")
         match shape:
             case CONUSPoint():
                 da = floats_to_da(
@@ -310,133 +361,6 @@ class PostGISRasterInterface:
                     export_epsg=export_epsg,
                 )
         return da
-
-
-def point_query(
-    var: HRRRVar,
-    start_timestamp: datetime,
-    end_timestamp: datetime,
-    shape: CONUSPoint,
-    export_epsg: int = 4326, 
-    hrrr_srid: int = 990099
-) -> str:
-    """
-    Build PostGIS SQL query to fetch point data from public.conus_raster_catalog 
-    The query will return a series of floats (in tuples)
-    i.e. 
-        cur.execute(sql)
-        results: list[tuple[float]] = cur.fetchall()
-    """
-    point_x = shape.lon
-    point_y = shape.lat
-    input_projection_epsg = shape.crs
-    sql = f"""    
-    WITH transformed_point AS (
-        SELECT ST_Transform(
-            ST_SetSRID(ST_MakePoint({point_x}, {point_y}), {input_projection_epsg}),
-            {hrrr_srid}
-        ) AS geom
-    )
-    SELECT ST_Value(r.rast, tp.geom) AS pixel_value
-    FROM public.conus_raster_catalog r
-    JOIN transformed_point tp
-        ON ST_Intersects(r.rast, tp.geom)
-    WHERE r.timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
-    AND r.data_var = '{var.value}';
-    """
-    return sql
-
-
-def bbox_query(
-    var: HRRRVar,
-    start_timestamp: datetime,
-    end_timestamp: datetime,
-    shape: CONUSBoundingBox,
-    export_epsg: int = 4326, 
-    hrrr_srid: int = 990099
-) -> str:
-    """
-    build query to fetch bbox from public.conus_raster_catalog query will return geotiff bytes
-    e.g.
-        cur.execute(sql)
-        geotiff_bytes = cur.fetchone()[0]
-    """
-    bbox_ll_x: float = shape.ll_lon
-    bbox_ll_y: float = shape.ll_lat
-    bbox_ur_x: float = shape.ur_lon
-    bbox_ur_y: float = shape.ur_lat
-    bbox_coords_epsg: int = shape.crs
-    sql = f"""SELECT ST_AsGDALRaster(
-        ST_Transform(
-            ST_Clip(
-                rast,
-                ST_Transform(
-                    ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
-                    {hrrr_srid}
-                )
-            ),
-            {export_epsg}
-        ),
-        'GTiff'
-    ) AS loid
-    FROM public.conus_raster_catalog
-    WHERE 
-    data_var = '{var.value}'
-    AND timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
-    AND ST_Intersects(
-        rast,
-        ST_Transform(
-            ST_MakeEnvelope({bbox_ll_x}, {bbox_ll_y}, {bbox_ur_x}, {bbox_ur_y}, {bbox_coords_epsg}),
-            {hrrr_srid}
-        )
-    );
-    """
-    return sql
-
-
-def state_query(
-    var: HRRRVar,
-    start_timestamp: datetime,
-    end_timestamp: datetime,
-    shape: CONUSState,
-    export_epsg: int = 4326, 
-    hrrr_srid: int = 990099
-) -> str:
-    """
-    Build PostGIS SQL query to return state data from public.conus_raster_catalog 
-    query will return geotiff bytes
-    e.g.
-        cur.execute(sql)
-        geotiff_bytes = cur.fetchone()[0]
-    """
-    sql = f"""
-        SELECT
-            ST_AsGDALRaster(
-                ST_Transform(
-                    ST_Union(
-                        ST_Clip(r.rast, g.geom, true)
-                    ),
-                    {export_epsg}
-                ),
-                'GTiff',
-                ARRAY[
-                    'COMPRESS=LZW',
-                    'TILED=YES'
-                ]
-            ) AS geotiff
-        FROM public.conus_raster_catalog r
-        JOIN (
-            SELECT geom
-            FROM cb_2018_us_state_500k
-            WHERE stusps = '{shape.value}'
-        ) g
-        ON ST_Intersects(r.rast, g.geom)
-        WHERE
-            r.timepoint BETWEEN '{start_timestamp.isoformat()}' AND '{end_timestamp.isoformat()}'
-            AND r.data_var = '{var.value}'
-        GROUP BY r.timepoint;
-    """
-    return sql
 
 
 def postgis_output_data_filter(da: xr.DataArray) -> xr.DataArray:
@@ -472,6 +396,7 @@ def floats_to_da(
     export_epsg: int | str = ""
 ) -> xr.DataArray:
     """Convert DB point query results to DataArray"""
+    logger.info(f"processing {len(results)} {var.value} floats to da")
     attrs=dict(
         hrrr_var=var.value,
         hrrr_level=var.level,

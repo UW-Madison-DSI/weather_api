@@ -19,10 +19,10 @@ def is_dask_cluster_running(
     scheduler_address = f'{scheduler_tcp}:{scheduler_port}'
     try:
         client = Client(scheduler_address, timeout=timeout)
-        logger.error(f"Connected to existing Dask cluster at {scheduler_address}")
+        logger.info(f"Connected to existing Dask cluster at {scheduler_address}")
         return client
     except (OSError, socket.timeout, TimeoutError, RuntimeError):
-        logger.error(f"No Dask cluster found running at {scheduler_address}")
+        logger.info(f"No Dask cluster found running at {scheduler_address}")
         return None
 
 
@@ -30,10 +30,10 @@ def create_dask_cluster(scheduler_port: int = 8786, **kwargs) -> Client:
     """
     Create Dask cluster on specified port
     """
-    logger.error("Creating a new LocalCluster")
+    logger.info("Creating a new LocalCluster")
     cluster = LocalCluster(scheduler_port=scheduler_port, **kwargs)
     client = Client(cluster)
-    logger.error(f"New cluster created on port: {scheduler_port}")
+    logger.info(f"New cluster created on port: {scheduler_port}")
     return client
 
 def get_new_or_existing_dask_client(
@@ -47,10 +47,10 @@ def get_new_or_existing_dask_client(
     """
     client = is_dask_cluster_running(scheduler_tcp=scheduler_tcp, scheduler_port=scheduler_port, timeout=timeout)
     if client:
-        logging.error(f"using existing dask cluster on {scheduler_port=}")
+        logging.info(f"using existing dask cluster on {scheduler_port=}")
     if not client:
-        logging.error(f"creating new dask cluster on {scheduler_port=}")
+        logging.info(f"creating new dask cluster on {scheduler_port=}")
         client = create_dask_cluster(scheduler_port=scheduler_port, **kwargs)
     
-    logging.error(f"dask cluster dashboard: {client.dashboard_link}")
+    logging.info(f"dask cluster dashboard: {client.dashboard_link}")
     return client
