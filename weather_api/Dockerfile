@@ -34,6 +34,4 @@ COPY ./data ./data
 # copy the app source over the top of skeleton (see above)
 COPY ./src ./src
 
-ENV UVICORN_LOG_LEVEL=info
-# CMD ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80"]
-CMD ["sh", "-c", "exec uvicorn src.weather_api.main:app --host 0.0.0.0 --port 80 --log-level $UVICORN_LOG_LEVEL"]
+CMD ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80"]
