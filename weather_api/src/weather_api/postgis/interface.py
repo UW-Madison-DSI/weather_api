@@ -304,33 +304,48 @@ class PostGISRasterInterface:
         export_epsg: int,
     ) -> xr.DataArray | None:
         """query DB and return data array for given params"""
-        
-        query_params = dict(
-            var=var,
-            start_timestamp=timestamps[0], 
-            end_timestamp=timestamps[-1], 
-            shape=shape, 
-            export_epsg=export_epsg,
+        common_params = dict(
+            hrrr_var=var.value,
+            start_timestamp=timestamps[0],
+            end_timestamp=timestamps[-1],
         )
-
-        logger.info(f"{query_params=}")
         match shape:
             case CONUSBoundingBox():
                 logger.info("BBox query selected")
-                sql = bbox_query(**query_params)
+                query_params = dict(
+                    bbox_ll_x=shape.ll_lon,
+                    bbox_ll_y=shape.ll_lat,
+                    bbox_ur_x=shape.ur_lon,
+                    bbox_ur_y=shape.ur_lat,
+                    bbox_coords_epsg=shape.crs,
+                    export_epsg=export_epsg,
+                    hrrr_srid=990099,
+                ) | common_params
+                query = bbox_query
                 
             case CONUSPoint():
                 logger.info("Point query selected")
-                sql = point_query(**query_params)
+                query_params = dict(
+                    point_x=shape.lon,
+                    point_y=shape.lat,
+                    input_projection_epsg=shape.crs,
+                    hrrr_srid=990099,
+                ) | common_params
+                query = point_query
             
             case CONUSState():
                 logger.info("State query selected")
-                sql = state_query(**query_params)
+                query_params = dict(
+                    export_epsg=export_epsg,
+                    state=shape.value,
+                ) | common_params
+                query = state_query
 
+        logging.info(f"{query_params=}")
         with psycopg.connect(self.postgres_connection_string) as conn:
             with conn.cursor() as cur:
                 try:
-                    cur.execute(sql)
+                    cur.execute(query=query, params=query_params)
                     results: list[tuple[float]] | list[tuple[bytes]] = cur.fetchall()
                     logger.info(f"pulled {len(results)} postgis query results")
                     conn.commit()
