@@ -64,6 +64,17 @@ class CONUSBoundingBox(BaseModel):
     crs: int
 
 
+def shape_to_str(shape: CONUSPoint | CONUSBoundingBox | CONUSState) -> str:
+    match shape:
+        case CONUSPoint():
+            str = f"{shape.lat}_{shape.lon}"
+        case CONUSBoundingBox():
+            str = f"{shape.ll_lat}_{shape.ll_lon}_{shape.ur_lat}_{shape.ur_lon}"
+        case CONUSState():
+            str = f"{shape.value}"
+    return str
+
+
 def min_hrrr_zarr_data_date() -> datetime:
     return datetime(2016,8,23,14, tzinfo=timezone.utc)
 

@@ -3,7 +3,7 @@ import logging
 import rioxarray  # required for .rio.to_raster GeoTIFF support
 import xarray as xr
 from io import BytesIO
-from typing import Literal
+from typing import Literal, Any
 from fastapi import HTTPException
 from dask.distributed import Client
 from fastapi.responses import Response
@@ -12,10 +12,28 @@ from weather_api.s3 import S3Interface
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.hrrr.data import fetch_data
 from weather_api.postgis.interface import PostGISRasterInterface
-from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest
+from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest, shape_to_str
 
 
 logger = logging.getLogger(__name__)
+
+
+def download_filename(
+    request: PointRequest | BBoxRequest | StateRequest,
+    output_format: Literal["json", "netcdf", "geotiff"]
+) -> str:
+    """Create filename string"""
+    start_str = request.timestamp.strftime("%Y%m%dT%H%M")
+    end_str = request.timestamp_end.strftime("%Y%m%dT%H%M")
+    shape_str = shape_to_str(shape=request.shape())
+    if output_format == "json":
+        output_extension = "json"
+    elif output_format == "netcdf":
+        output_extension = "nc"
+    elif output_format == "geotiff":
+        output_extension = "tif"
+
+    return f"{request.var.value}_{shape_str}_{start_str}-{end_str}.{output_extension}"
 
 
 def get_data(
@@ -51,7 +69,7 @@ def get_data(
         }
         result_da = xr.concat(var_das.values(), dim=[k.value for k in var_das.keys()]).rename({"concat_dim": "HRRRVar"}).rename("ALL")
         result_da.attrs = attrs
-        return format_result_da(result_da=result_da, output_format=output_format)
+    
     else:
         logger.info(f"processing {request.var.value} request")
         result_da = fetch_data(
@@ -64,10 +82,19 @@ def get_data(
             s3=s3,
             dask_client=dask_client
         )
-        return format_result_da(result_da=result_da, output_format=output_format)
+        
+    api_download_filename = download_filename(request=request, output_format=output_format) 
+    headers = {
+        'Content-Disposition': f'attachment; filename="{api_download_filename}"'
+    }
+    return format_result_da(result_da=result_da, output_format=output_format, headers=headers)
     
 
-def format_result_da(result_da, output_format: Literal["json", "netcdf", "geotiff"]) -> bytes | dict:
+def format_result_da(
+        result_da, 
+        output_format: Literal["json", "netcdf", "geotiff"], 
+        headers: dict[str, Any] | None = None
+    ) -> dict | Response:
     """
     Convert results data array to API output format
     """
@@ -77,7 +104,12 @@ def format_result_da(result_da, output_format: Literal["json", "netcdf", "geotif
     match output_format:
         case "netcdf":
             nc_bytes = result_da.to_netcdf()
-            return Response(content=nc_bytes, media_type="application/octet-stream")  # media_type="application/x-netcdf")
+            return Response(
+                content=nc_bytes, 
+                media_type="application/octet-stream",
+                headers=headers,
+                # media_type="application/x-netcdf")
+            ) 
         
         case "geotiff":
             geotiff_bytes_buffer = BytesIO()
@@ -88,7 +120,12 @@ def format_result_da(result_da, output_format: Literal["json", "netcdf", "geotif
             )
             geotiff_bytes_buffer.seek(0)
             geotiff_bytes = geotiff_bytes_buffer.getvalue()
-            return Response(content=geotiff_bytes, media_type="application/octet-stream")  # media_type="image/tiff")
+            return Response(
+                content=geotiff_bytes, 
+                media_type="application/octet-stream",
+                headers=headers,
+                # media_type="image/tiff")
+            )  
     
         case "json":
             json_data = result_da.to_dict()
