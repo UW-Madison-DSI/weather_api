@@ -33,5 +33,6 @@ COPY ./data ./data
 
 # copy the app source over the top of skeleton (see above)
 COPY ./src ./src
+COPY ./favicon.ico ./favicon.ico
 
 CMD ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80"]

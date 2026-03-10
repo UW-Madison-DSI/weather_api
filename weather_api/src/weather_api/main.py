@@ -1,12 +1,13 @@
 import os
 import hashlib
 import logging
-from dask.distributed import Client
+from pathlib import Path
 from typing import Annotated, Literal
 from fastapi.security import APIKeyHeader
+from fastapi.responses import FileResponse
 from logging.handlers import RotatingFileHandler
 from fastapi import (
-    FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
+    FastAPI, Query, Security, HTTPException, Depends, APIRouter
 )
 
 from weather_api.s3 import S3Interface
@@ -16,15 +17,17 @@ from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 
+logger = logging.getLogger(__name__)
 log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
 logging.basicConfig(
     level=log_level,
 )
-logger = logging.getLogger(__name__)
 logger.setLevel(log_level)
 log_formatter = logging.Formatter("%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s")
-file_handler = RotatingFileHandler(filename="./weatherapi.log", maxBytes=1e8, backupCount=5).setFormatter(log_formatter)
-stream_handler = logging.StreamHandler().setFormatter(log_formatter)
+file_handler = RotatingFileHandler(filename="./weatherapi.log", maxBytes=1e8, backupCount=5)
+file_handler.setFormatter(log_formatter)
+stream_handler = logging.StreamHandler()
+stream_handler.setFormatter(log_formatter)
 logger.addHandler(stream_handler)
 logger.addHandler(file_handler)
 
@@ -117,3 +120,11 @@ def read_root():
         "status": "public access",
         "message": "Welcome to the HRRR API. See /docs for documentation."
     }
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    icon_path = Path(__file__).parent.absolute().parent.parent
+    logger.info(f"{icon_path=}")
+    icon_name = "favicon.ico"
+    icon_filepath = icon_path / icon_name
+    return FileResponse(icon_filepath)
