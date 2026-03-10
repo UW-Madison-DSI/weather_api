@@ -259,7 +259,7 @@ def fetch_data(
         )
     )
     if available_timestamps:
-        logger.error(f"{var} data available in postgis for {available_timestamps}")
+        logger.info(f"{var} data available in postgis for {available_timestamps}")
 
     return postgis.fetch(
         var=var,
