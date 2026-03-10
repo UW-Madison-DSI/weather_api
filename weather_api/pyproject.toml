@@ -29,6 +29,7 @@ platforms = ["osx-64", "linux-64"]
 weather_api = { path = ".", editable = true }
 
 [tool.pixi.tasks]
+pyclean = "find . -type f -name '*.py[co]' -delete -o -type d -name __pycache__ -delete"
 
 [tool.pixi.dependencies]
 ruff = ">=0.7.1,<0.8"

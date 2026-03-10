@@ -9,7 +9,8 @@ from dask.distributed import Client
 from tqdm.asyncio import tqdm_asyncio
 from datetime import datetime, timedelta
 
-from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
+from weather_api.hrrr.schema import HRRRVar, CONUSState
+from weather_api.api.schema import CONUSPoint, CONUSBoundingBox
 from weather_api.hrrr.calculated import calculate
 from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.s3 import S3Interface
@@ -232,7 +233,7 @@ def fetch_data(
     var: HRRRVar, 
     start_timestamp: datetime, 
     end_timestamp: datetime,
-    shape: CONUSState | BoundingBox | Point, 
+    shape: CONUSState | CONUSBoundingBox | CONUSPoint,
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     dask_client: Client,

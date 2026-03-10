@@ -9315,7 +9315,7 @@ packages:
 - pypi: ./
   name: weather-api
   version: 0.1.0
-  sha256: f3b63d1b452016b8d62a5b85932cefec2d3c46c9b8e64e2ec85aa35c52f3df41
+  sha256: 61d73b9dc496b2c184edd8464a065aa6d8dee141f615fa63f82402a97616dbf4
   requires_dist:
   - psycopg[binary]>=3.2.9,<4
   - nest-asyncio
