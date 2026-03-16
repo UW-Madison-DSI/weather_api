@@ -38,7 +38,7 @@ services:
         condition: service_healthy
     volumes:
       - ./weather_api/src:/app/src
-      - ./weather_api_data:/code/weather_api_data
+      - ${LOG_PATH}:/app/logs
     command: >
       pixi run uvicorn src.weather_api.main:app 
       --host 0.0.0.0 

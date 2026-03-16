@@ -173,7 +173,7 @@ class TestUploadMissingDataToS3AndDb:
         postgis = mock_postgis(missing=missing)
         s3 = mock_s3()
 
-        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore):
+        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore, perf_collector=None):
             return ts  # pretend every download succeeds
 
         with (
@@ -198,7 +198,7 @@ class TestUploadMissingDataToS3AndDb:
         postgis = mock_postgis(missing=missing)
         s3 = mock_s3()
 
-        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore):
+        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore, perf_collector=None):
             return ts
 
         with (
@@ -224,7 +224,7 @@ class TestUploadMissingDataToS3AndDb:
         # Only the first timestamp succeeds; rest return None
         call_count = 0
 
-        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore):
+        async def fake_pipeline(ts, var, fs, s3, postgis, semaphore, perf_collector=None):
             nonlocal call_count
             call_count += 1
             return ts if call_count == 1 else None
@@ -307,7 +307,7 @@ class TestFetchData:
 
         captured = {}
 
-        async def capture_upload(var, timestamps, postgis, s3, dask_client=None, max_workers=None):
+        async def capture_upload(var, timestamps, postgis, s3, dask_client=None, max_workers=None, perf_collector=None):
             captured["timestamps"] = timestamps
             return timestamps
 

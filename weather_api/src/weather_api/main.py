@@ -1,14 +1,18 @@
 import os
+import queue                                                                                                                                                                                                                 
+import asyncio
 import hashlib
 import logging
-from dask.distributed import Client
-from typing import Annotated, Literal
+from pathlib import Path
+from fastapi import Request
 from fastapi.security import APIKeyHeader
-from logging.handlers import RotatingFileHandler
+from typing import Annotated, Literal, Callable
 from fastapi import (
-    FastAPI, Query, Security, HTTPException, status, Depends, APIRouter
+    FastAPI, Query, Security, HTTPException, Depends, APIRouter, Response
 )
+from logging.handlers import RotatingFileHandler, QueueHandler, QueueListener                                                                                                                                                
 
+from weather_api.perf import monitor
 from weather_api.s3 import S3Interface
 from weather_api.api.engine import get_data
 from weather_api.postgis.interface import PostGISRasterInterface
@@ -16,22 +20,37 @@ from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 
-log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))  # log level defined in .env
-logging.basicConfig(
-    level=log_level,
-)
-logger = logging.getLogger(__name__)
-logger.setLevel(log_level)
-log_formatter = logging.Formatter("%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s")
-file_handler = RotatingFileHandler(filename="./weatherapi.log", maxBytes=1e8, backupCount=5).setFormatter(log_formatter)
-stream_handler = logging.StreamHandler().setFormatter(log_formatter)
-logger.addHandler(stream_handler)
-logger.addHandler(file_handler)
+LOG_PATH = Path(os.environ.get("LOG_PATH", "./logs"))                                                                                                                                                                        
+LOG_PATH.mkdir(exist_ok=True)                             
+log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))                                                                                                                                                                  
+                                                        
+log_formatter = logging.Formatter("%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s")                                                                                                           
+file_handler = RotatingFileHandler(filename=LOG_PATH / "weatherapi.log", maxBytes=1e8, backupCount=5)
+file_handler.setFormatter(log_formatter)                                                                                                                                                                                     
+stream_handler = logging.StreamHandler()                  
+stream_handler.setFormatter(log_formatter)                                                                                                                                                                                   
+                                                        
+log_queue = queue.SimpleQueue()
+queue_listener = QueueListener(log_queue, file_handler, stream_handler, respect_handler_level=True)
+                                                                                                                                                                                               
+logging.root.setLevel(log_level)                                                                                                                                                                                             
+logging.root.addHandler(QueueHandler(log_queue))                                                                                                                                                                            
+logger = logging.getLogger(__name__)    
 
-app = FastAPI()
+
 dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
 postgis = PostGISRasterInterface()
 s3 = S3Interface()
+
+
+async def lifespan(app: FastAPI):
+     queue_listener.start()
+     yield
+     queue_listener.stop()
+     dask_client.close()
+
+
+app = FastAPI(lifespan=lifespan)
 
 API_KEY_NAME = "X-API-Key"
 api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=True)
@@ -53,6 +72,33 @@ def get_api_key(api_key: str = Security(api_key_header)) -> str | None:
     raise HTTPException(status_code=403, detail="Unauthorized: Invalid API Key")
 
 
+@app.middleware("http")
+async def perf_middleware(request: Request, call_next: Callable[[Request], Response]) -> Response:
+    var = request.query_params.get("var", "")
+    logger.info(f"begin processing {request.url=}")
+    if "point" in request.url.path:
+            shape_type = "point"
+    elif "boundingbox" in request.url.path:
+            shape_type = "boundingbox"
+    elif "state" in request.url.path:
+            shape_type = "state"
+    else:
+        shape_type = "other"
+
+    collector = monitor.RequestPerfCollector.create(
+        shape_type=shape_type,
+        var=var,
+    )
+    request.state.perf = collector
+
+    try:
+        response = await call_next(request)
+    finally:
+        asyncio.create_task(asyncio.to_thread(monitor.flush_to_jsonl, collector, LOG_PATH / "perf_log.jsonl"))
+
+    return response
+
+
 protected_router = APIRouter(
     prefix="/api/v1/hrrr",
     dependencies=[Depends(get_api_key)]
@@ -63,16 +109,18 @@ protected_router = APIRouter(
 def point(
     request: Annotated[PointRequest, Query()],
     output_format: Literal["json", "netcdf"],
+    http_request: Request,
 ) -> bytes | dict:
     """
     Fetch HRRR data for a defined point and time-range in the contiguous US.
     """
     return get_data(
-        request=request, 
+        request=request,
         postgis=postgis,
         s3=s3,
         output_format=output_format,
-        dask_client=dask_client
+        dask_client=dask_client,
+        perf_collector=http_request.state.perf,
     )
 
 
@@ -80,16 +128,18 @@ def point(
 def boundingbox(
     request: Annotated[BBoxRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
+    http_request: Request,
 ) -> bytes | dict:
     """
     Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
     """
     return get_data(
-        request=request, 
+        request=request,
         postgis=postgis,
         s3=s3,
         output_format=output_format,
-        dask_client=dask_client
+        dask_client=dask_client,
+        perf_collector=http_request.state.perf,
     )
 
 
@@ -97,16 +147,18 @@ def boundingbox(
 def state(
     request: Annotated[StateRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
+    http_request: Request,
 ) -> bytes | dict:
     """
     Fetch HRRR data for a particular State and time-range in the contiguous US.
     """
     return get_data(
-        request=request, 
+        request=request,
         postgis=postgis,
         s3=s3,
         output_format=output_format,
-        dask_client=dask_client
+        dask_client=dask_client,
+        perf_collector=http_request.state.perf,
     )
 
 app.include_router(protected_router)
