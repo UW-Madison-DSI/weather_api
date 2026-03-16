@@ -11,8 +11,10 @@ from fastapi.responses import Response
 from weather_api.s3 import S3Interface
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.hrrr.data import fetch_data
+from weather_api.perf.monitor import timed_step
+from weather_api.perf.monitor import RequestPerfCollector
 from weather_api.postgis.interface import PostGISRasterInterface
-from weather_api.api.schema import BaseRequest, PointRequest, BBoxRequest, StateRequest, shape_to_str
+from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest, shape_to_str
 
 
 logger = logging.getLogger(__name__)
@@ -37,11 +39,12 @@ def download_filename(
 
 
 def get_data(
-    request: PointRequest | BBoxRequest | StateRequest, 
+    request: PointRequest | BBoxRequest | StateRequest,
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     output_format: Literal["json", "netcdf", "geotiff"],
     dask_client: Client,
+    perf_collector: RequestPerfCollector | None = None,
 ) -> xr.DataArray:
     """
     Fetch and subset HRRR data based on the request and shape.
@@ -52,47 +55,53 @@ def get_data(
     if request.var.value == "ALL":
         logger.info(f"processing ALL request")
         all_vars = [v for v in HRRRVar if v != 'ALL']
-        var_das = {} 
-        for var in all_vars:
-            var_das[var] = fetch_data(
-                var=var,
+        var_das = {}
+        with timed_step(perf_collector, "fetch_data", var="ALL"):
+            for var in all_vars:
+                var_das[var] = fetch_data(
+                    var=var,
+                    shape=request.shape(),
+                    export_epsg=request.epsg,
+                    start_timestamp=request.timestamp,
+                    end_timestamp=request.timestamp_end,
+                    postgis=postgis,
+                    s3=s3,
+                    dask_client=dask_client,
+                    perf_collector=perf_collector,
+                )
+        attrs = {
+            "hrrr_vars": json.dumps({k.value: v.attrs for k, v in var_das.items()})
+        }
+        result_da = xr.concat(var_das.values(), dim=[k.value for k in var_das.keys()]).rename({"concat_dim": "HRRRVar"}).rename("ALL")
+        result_da.attrs = attrs
+
+    else:
+        logger.info(f"processing {request.var.value} request")
+        with timed_step(perf_collector, "fetch_data", var=request.var.value):
+            result_da = fetch_data(
+                var=request.var,
                 shape=request.shape(),
                 export_epsg=request.epsg,
                 start_timestamp=request.timestamp,
                 end_timestamp=request.timestamp_end,
                 postgis=postgis,
                 s3=s3,
-                dask_client=dask_client
+                dask_client=dask_client,
+                perf_collector=perf_collector,
             )
-        attrs = {
-            "hrrr_vars": json.dumps({k.value: v.attrs for k, v in var_das.items()})
-        }
-        result_da = xr.concat(var_das.values(), dim=[k.value for k in var_das.keys()]).rename({"concat_dim": "HRRRVar"}).rename("ALL")
-        result_da.attrs = attrs
-    
-    else:
-        logger.info(f"processing {request.var.value} request")
-        result_da = fetch_data(
-            var=request.var,
-            shape=request.shape(),
-            export_epsg=request.epsg,
-            start_timestamp=request.timestamp,
-            end_timestamp=request.timestamp_end,
-            postgis=postgis,
-            s3=s3,
-            dask_client=dask_client
-        )
-        
-    api_download_filename = download_filename(request=request, output_format=output_format) 
+
+    api_download_filename = download_filename(request=request, output_format=output_format)
     headers = {
         'Content-Disposition': f'attachment; filename="{api_download_filename}"'
     }
-    return format_result_da(result_da=result_da, output_format=output_format, headers=headers)
-    
+    with timed_step(perf_collector, "format_result_da", output_format=output_format):
+        result = format_result_da(result_da=result_da, output_format=output_format, headers=headers)
+    return result
+
 
 def format_result_da(
-        result_da, 
-        output_format: Literal["json", "netcdf", "geotiff"], 
+        result_da,
+        output_format: Literal["json", "netcdf", "geotiff"],
         headers: dict[str, Any] | None = None
     ) -> dict | Response:
     """
@@ -100,33 +109,33 @@ def format_result_da(
     """
     if result_da is None:
         raise HTTPException(status_code=204, detail="Request processed successfully, but no data found.")
-    
+
     match output_format:
         case "netcdf":
             nc_bytes = result_da.to_netcdf()
             return Response(
-                content=nc_bytes, 
+                content=nc_bytes,
                 media_type="application/octet-stream",
                 headers=headers,
                 # media_type="application/x-netcdf")
-            ) 
-        
+            )
+
         case "geotiff":
             geotiff_bytes_buffer = BytesIO()
-            result_da.rio.to_raster(    
+            result_da.rio.to_raster(
                 geotiff_bytes_buffer,
-                driver="GTiff", 
+                driver="GTiff",
                 compression="lzw"
             )
             geotiff_bytes_buffer.seek(0)
             geotiff_bytes = geotiff_bytes_buffer.getvalue()
             return Response(
-                content=geotiff_bytes, 
+                content=geotiff_bytes,
                 media_type="application/octet-stream",
                 headers=headers,
                 # media_type="image/tiff")
-            )  
-    
+            )
+
         case "json":
             json_data = result_da.to_dict()
             return json_data

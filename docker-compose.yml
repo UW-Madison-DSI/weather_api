@@ -36,6 +36,9 @@ services:
     depends_on:
       postgis:
         condition: service_healthy
+    volumes:
+      - ./weather_api/src:/app/src
+      - ${LOG_PATH}:/app/logs
     command: >
       pixi run uvicorn src.weather_api.main:app 
       --host 0.0.0.0 

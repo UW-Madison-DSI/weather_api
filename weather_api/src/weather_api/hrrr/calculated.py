@@ -104,15 +104,15 @@ def calculate(var: HRRRVar, dependent_var_dses: list[xr.Dataset], timestamp: dat
     }
     
     if var.value == "WSPD":
-        u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
-        v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
+        u = [x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
+        v = [x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
         da = wind_speed_from_ds(u=u, v=v)
         da.attrs = da.attrs | hrrr_attrs
         return da
     
     elif var.value == "WDIR":
-        u=[x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
-        v=[x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
+        u = [x for x in dependent_var_dses if "UGRD" in list(x.data_vars)][0]
+        v = [x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
         da = wind_direction_from_ds(u=u, v=v)
         da.attrs = da.attrs | hrrr_attrs
         return da

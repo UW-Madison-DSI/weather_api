@@ -5,6 +5,7 @@
 *.parquet
 *.nc
 *.json
+*.jsonl
 *.bytes
 
 *.cpg
@@ -19,6 +20,10 @@
 
 weather_api_data/
 pgdata/
+
+#logs
+*.log
+logs/
 
 # notebooks
 *.ipynb
@@ -71,6 +76,7 @@ htmlcov/
 nosetests.xml
 coverage.xml
 *.cover
+.pytest_cache
 
 # Translations
 *.mo
