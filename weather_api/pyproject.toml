@@ -30,6 +30,7 @@ weather_api = { path = ".", editable = true }
 
 [tool.pixi.tasks]
 pyclean = "find . -not -path \"*.pixi/*\" \\( -type f -name '*.py[co]' -o -type d -name '__pycache__' \\) -delete"
+cache = "python -m weather_api.cache_cli"
 
 [tool.pixi.dependencies]
 ruff = ">=0.7.1,<0.8"
