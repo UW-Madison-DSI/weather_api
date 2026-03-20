@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 from weather_api.api.schema import CONUSBoundingBox, CONUSPoint
 from weather_api.postgis.queries import point_query, bbox_query, state_query
+from weather_api.s3 import s3_object_name_from_filename, full_s3_url
 
 
 logger = logging.getLogger(__name__)
@@ -87,22 +88,24 @@ class PostGISRasterInterface:
         self.raster_table = f"{schema_name}.{table_name}"
         self.filename_column_name = filename_column_name
     
-    def _raster2pgsql_command(self, raster_path: Path | str, raster2pgql_flags: list[str] | None = None) -> str:
+    def _raster2pgsql_command(self, raster_path: Path | str, in_db: bool = False, raster2pgql_flags: list[str] | None = None) -> str:
         """
         raster2pgsql command to create entry in raster table in postGIS pointing to geotif outside DB
         raster_path: url/path to geotiff to register as outdb geotiff. path must be reachable by the DB from the DB container.
         s3 urls should be formatted "/vsis/<s3_storage_url>/<bucket_name>/<key>"
+        in_db: if True, raster pixel data is copied into PostGIS (omits -R flag); if False (default), registers as out-DB reference
         """
         if not raster2pgql_flags:
             raster2pgql_flags=[
                 "Y 50", # copy not update
                 "b 1", # extract band 1 of the raster
                 "a", # append to existing table
-                "R", # register raster as outdb
                 # "I", # create spatial index (don't do this per registration - avoid deadlock)
                 # "M",  #vacuum analyze after load
                 # "C",  #use standard raster constraints
             ]
+            if not in_db:
+                raster2pgql_flags.append("R")  # register raster as outdb
         flags_str = " -" +" -".join(raster2pgql_flags)
         return f'{self.raster2pgsql_path} -s {self.srid}{flags_str} -t {self.tile_size} -F -n "{self.filename_column_name}" "{raster_path}" {self.raster_table} | {self.psql_path} -d {self.postgres_connection_string}'
     
@@ -172,15 +175,17 @@ class PostGISRasterInterface:
         return data_exists
 
     def register_raster(
-        self, 
-        geotiff_path: Path | str, 
-        data_var: HRRRVar, 
-        timepoint: datetime, 
+        self,
+        geotiff_path: Path | str,
+        data_var: HRRRVar,
+        timepoint: datetime,
+        in_db: bool = False,
         raster2pgql_flags: list[str] | None = None
     ) -> None:
         """
-        upload outDB raster path to DB (i.e. from S3) and include data var and timing information about the data
+        upload raster to DB and include data var and timing information about the data.
         https://postgis.net/docs/using_raster_dataman.html
+        in_db: if True, copies pixel data into PostGIS; if False (default), registers as out-DB reference to S3
         """
 
         delete_sql = sql.SQL("DELETE FROM {schema}.{table} WHERE data_var = %s AND timepoint = %s").format(
@@ -197,7 +202,7 @@ class PostGISRasterInterface:
                     conn.rollback()
                     logger.info(f"couldn't remove old data for {data_var} at {timepoint} with error: {e}")
 
-        cmd = self._raster2pgsql_command(raster_path=geotiff_path, raster2pgql_flags=raster2pgql_flags)
+        cmd = self._raster2pgsql_command(raster_path=geotiff_path, in_db=in_db, raster2pgql_flags=raster2pgql_flags)
         file_name = Path(geotiff_path).name
         custom_env = os.environ.copy()
         custom_env = dict(
@@ -230,20 +235,22 @@ class PostGISRasterInterface:
         else:
             logger.info(f"S3 raster successfully registered in postGIS for {geotiff_path}")
 
-        # update raster register table row with timepoint and data_var
+        # update raster register table row with timepoint, data_var, and storage_type
         update_raster_table_values_sql = sql.SQL("""
             UPDATE {schema}.{table}
             SET timepoint = %s,
-            data_var = %s
-            WHERE source_file = %s   
+            data_var = %s,
+            storage_type = %s
+            WHERE source_file = %s
         """).format(
             schema=sql.Identifier(self.schema_name),
             table=sql.Identifier(self.table_name)
         )
+        storage_type = "in_db" if in_db else "out_db"
         with psycopg.connect(self.postgres_connection_string) as conn:
             with conn.cursor() as cur:
                 try:
-                    cur.execute(update_raster_table_values_sql, (timepoint, data_var, file_name))
+                    cur.execute(update_raster_table_values_sql, (timepoint, data_var, storage_type, file_name))
                     conn.commit()
                     logger.info(f"updated raster register table for: {geotiff_path}")
                 except psycopg.Error as e:
@@ -251,10 +258,60 @@ class PostGISRasterInterface:
                     logger.error(f"rolling back - raster register table update in postGIS failed: {e}")
                     
     
-    def run_maintenance(self) -> None:
+    def rollover_to_outdb(self, retention_months: int) -> int:
+        """
+        Convert in-DB rasters older than retention_months to out-DB references.
+        The GeoTIFF must already exist on S3 (it is always uploaded before registration).
+        Returns count of (data_var, timepoint) pairs rolled over.
+        """
+        if retention_months <= 0:
+            return 0
+
+        find_sql = sql.SQL("""
+            SELECT DISTINCT data_var, timepoint, source_file
+            FROM {schema}.{table}
+            WHERE storage_type = 'in_db'
+              AND timepoint < NOW() - (%s * INTERVAL '1 month')
+            ORDER BY timepoint
+        """).format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name),
+        )
+
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                rows = cur.execute(find_sql, (retention_months,)).fetchall()
+
+        logger.info(f"rollover_to_outdb: found {len(rows)} (var, timepoint) pairs to roll over")
+
+        rolled = 0
+        for data_var_str, timepoint, source_file in rows:
+            var = HRRRVar(data_var_str)
+            object_key = s3_object_name_from_filename(Path(source_file))
+            s3_path = full_s3_url(
+                object_key,
+                for_postgis=True,
+                s3_bucket_name=os.environ.get("MYS3_BUCKET_NAME"),
+            )
+            try:
+                self.register_raster(
+                    geotiff_path=s3_path,
+                    data_var=var,
+                    timepoint=timepoint,
+                    in_db=False,
+                )
+                rolled += 1
+            except Exception as e:
+                logger.error(f"rollover failed for {var} at {timepoint}: {e}")
+
+        logger.info(f"rollover_to_outdb: rolled over {rolled} records")
+        return rolled
+
+    def run_maintenance(self, retention_months: int = 0) -> None:
         """
         Finalizes the batch registration of rasters.
         Safe to run even if constraints or indexes already exist.
+        retention_months: if > 0, rolls over in-DB rasters older than this many months to out-DB
         """
         logger.info(f"Running PostGIS maintenance on {self.schema_name}.{self.table_name}...")
 
@@ -295,6 +352,9 @@ class PostGISRasterInterface:
 
         except Exception as e:
             logger.error(f"Maintenance failed: {e}")
+
+        if retention_months > 0:
+            self.rollover_to_outdb(retention_months)
     
     def fetch(
         self,

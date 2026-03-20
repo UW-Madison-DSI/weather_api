@@ -44,10 +44,21 @@ s3 = S3Interface()
 
 
 async def lifespan(app: FastAPI):
-     queue_listener.start()
-     yield
-     queue_listener.stop()
-     dask_client.close()
+    queue_listener.start()
+
+    retention_months = int(os.environ.get("INDB_RETENTION_MONTHS", "0"))
+
+    async def daily_rollover():
+        while True:
+            await asyncio.sleep(86400)
+            if retention_months > 0:
+                await asyncio.to_thread(postgis.rollover_to_outdb, retention_months)
+
+    rollover_task = asyncio.create_task(daily_rollover())
+    yield
+    rollover_task.cancel()
+    queue_listener.stop()
+    dask_client.close()
 
 
 app = FastAPI(lifespan=lifespan)
