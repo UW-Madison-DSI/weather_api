@@ -30,33 +30,23 @@ point_query = sql.SQL("""
 #     geotiff_bytes = cur.fetchone()[0]
 # """
 bbox_query = sql.SQL("""
+    WITH clip_geom AS (
+        SELECT ST_Transform(
+            ST_MakeEnvelope(%(bbox_ll_x)s, %(bbox_ll_y)s, %(bbox_ur_x)s, %(bbox_ur_y)s, %(bbox_coords_epsg)s),
+            %(hrrr_srid)s
+        ) AS geom
+    )
     SELECT ST_AsGDALRaster(
-        ST_Transform(
-            ST_Union(
-                ST_Clip(
-                    rast,
-                    ST_Transform(
-                        ST_MakeEnvelope(%(bbox_ll_x)s, %(bbox_ll_y)s, %(bbox_ur_x)s, %(bbox_ur_y)s, %(bbox_coords_epsg)s),
-                        %(hrrr_srid)s
-                    )
-                )
-            ),
-            %(export_epsg)s
-        ),
+        ST_Transform(ST_Union(ST_Clip(rast, clip_geom.geom)), %(export_epsg)s),
         'GTiff'
     ) AS loid
-    FROM public.conus_raster_catalog
-    WHERE 
+    FROM public.conus_raster_catalog, clip_geom
+    WHERE
         data_var = %(hrrr_var)s
         AND timepoint BETWEEN %(start_timestamp)s AND %(end_timestamp)s
-        AND ST_Intersects(
-            rast,
-            ST_Transform(
-                ST_MakeEnvelope(%(bbox_ll_x)s, %(bbox_ll_y)s, %(bbox_ur_x)s, %(bbox_ur_y)s, %(bbox_coords_epsg)s),
-                %(hrrr_srid)s
-            )
-        )
-    GROUP BY timepoint;
+        AND ST_Intersects(rast, clip_geom.geom)
+    GROUP BY timepoint
+    ORDER BY timepoint;
 """)
 
 
@@ -93,5 +83,6 @@ state_query = sql.SQL("""
     WHERE
         r.timepoint BETWEEN %(start_timestamp)s AND %(end_timestamp)s
         AND r.data_var = %(hrrr_var)s
-    GROUP BY r.timepoint;
+    GROUP BY r.timepoint
+    ORDER BY r.timepoint;
 """)

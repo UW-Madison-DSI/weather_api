@@ -36,3 +36,4 @@ CREATE TABLE conus_raster_catalog (
 CREATE INDEX idx_raster_geom ON conus_raster_catalog USING GIST (ST_ConvexHull(rast));
 CREATE INDEX idx_raster_time ON conus_raster_catalog (timepoint);
 CREATE INDEX idx_raster_type ON conus_raster_catalog (data_var);
+CREATE INDEX idx_raster_var_time ON conus_raster_catalog (data_var, timepoint);

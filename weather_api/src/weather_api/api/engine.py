@@ -1,5 +1,6 @@
 import json
 import logging
+import concurrent.futures
 import rioxarray  # required for .rio.to_raster GeoTIFF support
 import xarray as xr
 from io import BytesIO
@@ -57,18 +58,25 @@ def get_data(
         all_vars = [v for v in HRRRVar if v != 'ALL']
         var_das = {}
         with timed_step(perf_collector, "fetch_data", var="ALL"):
-            for var in all_vars:
-                var_das[var] = fetch_data(
+            def _fetch_var(var):
+                # Fresh S3Interface per thread — boto3 clients are not thread-safe
+                thread_s3 = S3Interface()
+                return fetch_data(
                     var=var,
                     shape=request.shape(),
                     export_epsg=request.epsg,
                     start_timestamp=request.timestamp,
                     end_timestamp=request.timestamp_end,
                     postgis=postgis,
-                    s3=s3,
+                    s3=thread_s3,
                     dask_client=dask_client,
                     perf_collector=perf_collector,
                 )
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(all_vars)) as executor:
+                futures = {executor.submit(_fetch_var, var): var for var in all_vars}
+                for future in concurrent.futures.as_completed(futures):
+                    var = futures[future]
+                    var_das[var] = future.result()
         attrs = {
             "hrrr_vars": json.dumps({k.value: v.attrs for k, v in var_das.items()})
         }

@@ -283,13 +283,13 @@ class PostGISRasterInterface:
                         )
                     )
                     # Analyze for the query planner - maintain perf
-                    # logger.error("Running ANALYZE...")
-                    # cur.execute(
-                    #     sql.SQL("ANALYZE {schema}.{table};").format(
-                    #         schema=sql.Identifier(self.schema_name),
-                    #         table=sql.Identifier(self.table_name)
-                    #     )
-                    # )
+                    logger.info("Running ANALYZE...")
+                    cur.execute(
+                        sql.SQL("ANALYZE {schema}.{table};").format(
+                            schema=sql.Identifier(self.schema_name),
+                            table=sql.Identifier(self.table_name)
+                        )
+                    )
 
             logger.info("POSTGIS raster table maintenance complete.")
 
