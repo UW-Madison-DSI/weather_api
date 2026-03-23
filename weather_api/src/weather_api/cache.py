@@ -4,7 +4,6 @@ import asyncio
 import logging
 from dask.distributed import Client
 from datetime import datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
@@ -28,14 +27,14 @@ def _cache_single_var(
     var: HRRRVar,
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
+    s3: S3Interface,
     dask_client: Client,
     in_db: bool,
     max_retries: int,
 ) -> dict[datetime, str]:
     """
     Ensure all timestamps for one var are downloaded, stored in S3, and registered
-    in PostGIS.  Runs inside a thread — creates its own S3Interface so boto3 clients
-    are not shared across threads.
+    in PostGIS.
 
     Failure handling per attempt:
       1. Run the download → S3 → PostGIS pipeline for any timestamps still missing.
@@ -48,7 +47,6 @@ def _cache_single_var(
     'not_in_archive' means the timestamp was unreachable after all retries — either the
     hour does not exist in HRRRZarr or all download/upload attempts failed.
     """
-    thread_s3 = S3Interface()
 
     for attempt in range(1, max_retries + 1):
         still_missing = postgis.get_missing_timestamps(var=var, timestamps=timestamps)
@@ -67,7 +65,7 @@ def _cache_single_var(
                     var=var,
                     timestamps=still_missing,
                     postgis=postgis,
-                    s3=thread_s3,
+                    s3=s3,
                     dask_client=dask_client,
                 )
             )
@@ -78,7 +76,7 @@ def _cache_single_var(
         still_missing = postgis.get_missing_timestamps(var=var, timestamps=timestamps)
         for ts in list(still_missing):
             key = s3_object_name(var=var, timestamp=ts)
-            if not _s3_file_exists(thread_s3, key):
+            if not _s3_file_exists(s3, key):
                 continue
             s3_path = full_s3_url(
                 key,
@@ -129,6 +127,11 @@ def cache_range(
     Pre-populate all HRRR vars for the hourly timestamps in [start, end] from
     HRRRZarr into S3 and PostGIS.
 
+    Vars are processed sequentially. Within each var, up to 10 timestamps are
+    downloaded concurrently via the existing async pipeline. Processing vars one
+    at a time keeps concurrent HRRRZarr connections bounded at ~10, avoiding
+    connection pool exhaustion that causes silent download failures.
+
     For each (var, timestamp):
       1. Skips if already registered in PostGIS.
       2. Downloads from the public HRRRZarr S3 archive.
@@ -137,8 +140,6 @@ def cache_range(
       5. On failure: retries up to max_retries times with exponential backoff.
       6. If S3 upload succeeded but PostGIS registration failed: re-registers from
          S3 without re-downloading.
-
-    All vars are processed in parallel (one thread per var).
 
     Args:
         start: inclusive start datetime (UTC)
@@ -161,28 +162,24 @@ def cache_range(
         f"({start.isoformat()} → {end.isoformat()})"
     )
 
+    s3 = S3Interface()
     report: dict[HRRRVar, dict[datetime, str]] = {}
 
-    with ThreadPoolExecutor(max_workers=len(all_vars)) as executor:
-        futures = {
-            executor.submit(
-                _cache_single_var,
+    for i, var in enumerate(all_vars, 1):
+        logger.info(f"[{i}/{len(all_vars)}] starting {var.value}")
+        try:
+            report[var] = _cache_single_var(
                 var=var,
                 timestamps=timestamps,
                 postgis=postgis,
+                s3=s3,
                 dask_client=dask_client,
                 in_db=in_db,
                 max_retries=max_retries,
-            ): var
-            for var in all_vars
-        }
-        for future in as_completed(futures):
-            var = futures[future]
-            try:
-                report[var] = future.result()
-            except Exception as e:
-                logger.error(f"cache_range: {var.value} failed entirely: {e}")
-                report[var] = {ts: "not_in_archive" for ts in timestamps}
+            )
+        except Exception as e:
+            logger.error(f"cache_range: {var.value} failed entirely: {e}")
+            report[var] = {ts: "not_in_archive" for ts in timestamps}
 
     counts: dict[str, int] = {}
     for var_results in report.values():
