@@ -29,9 +29,13 @@ CREATE TABLE conus_raster_catalog (
     timepoint timestamptz,
     data_var TEXT, -- e.g., 'TMP', 'RH', 'WDIR'
     source_file TEXT,
+    storage_type TEXT NOT NULL DEFAULT 'out_db', -- 'in_db' or 'out_db'
+    created_at timestamptz DEFAULT now(), -- Automatically set on INSERT
     CONSTRAINT enforce_srid CHECK (ST_SRID(rast) = 990099)
 );
 
 CREATE INDEX idx_raster_geom ON conus_raster_catalog USING GIST (ST_ConvexHull(rast));
 CREATE INDEX idx_raster_time ON conus_raster_catalog (timepoint);
 CREATE INDEX idx_raster_type ON conus_raster_catalog (data_var);
+CREATE INDEX idx_raster_var_time ON conus_raster_catalog (data_var, timepoint);
+CREATE INDEX idx_raster_storage_time ON conus_raster_catalog (storage_type, timepoint);

@@ -7,6 +7,13 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      - AWS_ACCESS_KEY_ID=${MYS3_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${MYS3_SECRET_ACCESS_KEY}
+      - AWS_S3_ENDPOINT=${MYS3_S3_ENDPOINT}
+      - AWS_DEFAULT_REGION=${MYS3_DEFAULT_REGION}
+      - AWS_VIRTUAL_HOSTING=${MYS3_VIRTUAL_HOSTING}
+      - AWS_BUCKET_NAME=${MYS3_BUCKET_NAME}
     volumes:
       - ${LOCAL_DATABASE_FOLDER}:/var/lib/postgresql/data
     healthcheck:
@@ -31,8 +38,13 @@ services:
         condition: service_healthy
     volumes:
       - ./weather_api/src:/app/src
-      - ./weather_api_data:/code/weather_api_data
-    command: ["pixi", "run", "fastapi", "run", "src/weather_api/main.py", "--port", "80", "--reload"]
+      - ${LOG_PATH}:/app/logs
+    command: >
+      pixi run uvicorn src.weather_api.main:app 
+      --host 0.0.0.0 
+      --port 80 
+      --reload 
+      --log-level $UVICORN_LOG_LEVEL
     ports:
       - "80:80"
     networks:

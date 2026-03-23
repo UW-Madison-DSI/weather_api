@@ -38,6 +38,29 @@ Main Features:
 
     confirm API is running by pointing a browser at [http://localhost/](http://localhost/)
 
+
+4. Cache data
+  # Fire and forget inside the running API container
+  ```bash 
+  docker exec -d weather_api_interface pixi run python -m weather_api.cache_cli \
+    --start 2025-07-01T00 \
+    --end   2025-08-01T00
+  ```
+
+  # Check progress (job is running detached)
+  docker logs -f weather_api_interface
+
+  # With in-DB storage for the hot window
+   ```bash 
+  docker exec -d weather_api_interface pixi run python -m weather_api.cache_cli \
+    --start 2025-07-01T00 \
+    --end   2025-08-01T00
+    --in-db
+  ```
+
+  # Local dev via pixi (blocks, shows output)
+  pixi run cache -- --start 2025-07-01T00 --end 2025-07-31T23
+
 ## View running API docs
 open [http://localhost/docs](http://localhost/docs) in your broswer. 
 

@@ -1,303 +1,261 @@
 import os
 import s3fs
+import asyncio
 import logging
 import numpy as np
 import xarray as xr
-import geopandas as gpd
-from pathlib import Path
-from contextlib import contextmanager
+from typing import Optional
+from dask.distributed import Client
+from tqdm.asyncio import tqdm_asyncio
 from datetime import datetime, timedelta
-from tenacity import (
-    retry, stop_after_attempt, wait_fixed, retry_if_result, 
-    retry_if_exception_type
-)
 
-from weather_api.hrrr.schema import HRRRVar, Point, BoundingBox, CONUSState
-from weather_api.hrrr.calculated import calculate
-from weather_api.postgis import PostGISRasterInterface
 from weather_api.s3 import S3Interface
+from weather_api.hrrr.calculated import calculate
+from weather_api.hrrr.schema import HRRRVar, CONUSState
+from weather_api.api.schema import CONUSPoint, CONUSBoundingBox
+from weather_api.postgis.interface import PostGISRasterInterface
+from weather_api.perf.monitor import RequestPerfCollector, timed_step, async_timed_step
 
 
 logger = logging.getLogger(__name__)
 
 
-@contextmanager
-def anonymous_s3fs_env():
+async def get_anon_async_fs():
     """
-    Clear AWS environment variables temporarily, then restore.
+    Returns an anonymous, asynchronous s3fs instance.
     """
-    # List of environment variables to clear
-    aws_vars = [
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_S3_ENDPOINT",
-        "AWS_DEFAULT_REGION",
-        "AWS_VIRTUAL_HOSTING",
-        "S3_BUCKET_NAME"
-    ]
-
-    # Save current values
-    original_env = {var: os.environ.get(var) for var in aws_vars}
-
-    # Clear them
-    for var in aws_vars:
-        os.environ.pop(var, None)
-
-    try:
-        yield
-    finally:
-        # Restore original values
-        for var, value in original_env.items():
-            if value is not None:
-                os.environ[var] = value
+    fs = s3fs.S3FileSystem(anon=True)
+    fs.asynchronous=True
+    return fs
 
 
-def conus_var(
-    var: HRRRVar, 
+async def async_conus_var(
+    var: HRRRVar,
     timestamp: datetime,
-    fs: s3fs.S3FileSystem | None = None,
-    write_to_disk: bool = True, 
-    clobber: bool = False,
-    local_hrrrzarr_cache_path: Path | None = None
-) -> xr.Dataset:
+    fs: s3fs.S3FileSystem,
+) -> Optional[xr.Dataset]:
     """
-    Fetch variable analysis data for whole CONUS
-    :param var: varname str
-    :param timestamp: datetime (assume UTC)
+    Handles calculated vs direct variables asynchronously.
     """
     if not var.calculated:
-        return conus_hrrr_zarr_var(
-            var=var, 
-            timestamp=timestamp, 
-            fs=fs, 
-            write_to_disk=write_to_disk, 
-            clobber=clobber,
-            local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
-        )
-    
-    else:
-        dependent_var_dses = []
-        for dependent_var in var.dependent_vars:
-            dependent_var_dses.append(
-                conus_hrrr_zarr_var(
-                    var=dependent_var, 
-                    timestamp=timestamp, 
-                    fs=fs, 
-                    write_to_disk=write_to_disk, 
-                    clobber=clobber,
-                    local_hrrrzarr_cache_path=local_hrrrzarr_cache_path
-                )
-            )
-        return calculate(var=var, dependent_var_dses=dependent_var_dses)
-    
+        return await async_conus_hrrr_zarr_var(var, timestamp, fs)
 
-def download_is_none(value) -> bool:
-    """True if value is None, False otherwise."""
-    return value is None
+    # Fetch dependencies in parallel
+    tasks = [async_conus_hrrr_zarr_var(dv, timestamp, fs) for dv in var.dependent_vars]
+    dep_dses = await tqdm_asyncio.gather(*tasks)
+
+    if any(d is None for d in dep_dses):
+        logging.error(f"failed to fetch dependent var for calculated HRRRVar")
+        return None
+
+    return calculate(var=var, dependent_var_dses=dep_dses, timestamp=timestamp)
 
 
-@retry(
-    retry=(retry_if_result(download_is_none) | retry_if_exception_type()),
-    wait=wait_fixed(2),
-    stop=stop_after_attempt(3), 
-)
-def conus_hrrr_zarr_var(
-    var: HRRRVar, timestamp: datetime,
-    fs: s3fs.S3FileSystem | None = None,
-    write_to_disk: bool = True, clobber: bool = False,
-    local_hrrrzarr_cache_path: Path | None = None
-) -> xr.Dataset:
+async def async_conus_hrrr_zarr_var(
+    var: HRRRVar,
+    timestamp: datetime,
+    fs: s3fs.S3FileSystem,
+) -> Optional[xr.Dataset]:
     """
-    Fetch given HRRR variable analysis data for whole CONUS from Zarr store on S3.
-    :param var: varname str
-    :param timestamp: datetime (assume UTC)
-    :param level: str (surface, 2m, etc.)
+    Fetch HRRR variable data using async s3fs maps.
     """
     date = timestamp.strftime("%Y%m%d")
-    year = timestamp.strftime("%Y")
-    month = timestamp.strftime("%m")
-    day = timestamp.strftime("%d")
     hour = timestamp.strftime("%H")
 
-    hrrr_data_dir = local_hrrrzarr_cache_path.resolve() if local_hrrrzarr_cache_path else Path("./")
-    output_dir = hrrr_data_dir / Path(f"{var}/{year}/{month}/{day}")
-    filename = f"HRRR_{var}_{date}_{hour}z_anl.nc"
-    filepath = output_dir / filename
-    if filepath.exists() and not clobber:
-        return xr.open_dataset(filepath, decode_coords="all")
-    
-    if not fs:
-        with anonymous_s3fs_env():
-            fs = s3fs.S3FileSystem(anon=True)
-    
-    url1 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}/{var.level}'  # data
-    url2 = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'  # coords
-    file1 = s3fs.S3Map(url1, s3=fs)
-    file2 = s3fs.S3Map(url2, s3=fs)
+    # Construct URLs
+    base_path = f'{var.s3_root}{date}/{date}_{hour}z_anl.zarr/{var.level}/{var}'
+    url_data = f'{base_path}/{var.level}'
+    url_coords = base_path
+
+    logger.debug(f"{url_data=}")
+    logger.debug(f"{url_coords=}")
+
     try:
-        ds = xr.open_mfdataset([file1, file2], engine='zarr', chunks={})
+        # S3Map in s3fs supports async filesystems
+        file1 = s3fs.S3Map(url_data, s3=fs)
+        file2 = s3fs.S3Map(url_coords, s3=fs)
+
+        # xr.open_mfdataset is still blocking (I/O happens in threads),
+        # so we wrap the Zarr opening logic.
+        def _open():
+            return xr.open_mfdataset(
+                [file1, file2],
+                engine='zarr',
+                chunks={},
+                consolidated=False # HRRR Zarrs often aren't consolidated at this sub-level
+            )
+
+        loop = asyncio.get_running_loop()
+        ds = await loop.run_in_executor(None, _open)
+        hrrr_attrs = {
+            "hrrr_var": var.name,
+            "hrrr_var_level": var.level,
+            "hrrr_year": timestamp.strftime("%Y"),
+            "hrrr_month": timestamp.strftime("%m"),
+            "hrrr_day": timestamp.strftime("%d"),
+            "hrrr_hour": hour
+        }
+        ds = ds.assign_coords(time=[np.datetime64(timestamp, "ns")])
+        ds[var.name] = ds[var.name].astype("float32").assign_attrs(hrrr_attrs)
+        return ds.assign_attrs(hrrr_attrs)
+
     except Exception as e:
-        logger.error(f"Failure to extract data for HRRR variable={var.value}, time={year}-{month}-{day}:{hour}Z, S3 urls: {url1}, {url2}")
-        raise e
-
-    hrrr_attrs=dict(
-        hrrr_var=var.name,
-        hrrr_var_level=var.level,
-        hrrr_var_units=var.units,
-        hrrr_year=year,
-        hrrr_month=month,
-        hrrr_day=day,
-        hrrr_hour=hour
-    )
-    ds = ds.assign_coords(time=[np.datetime64(timestamp, "ns")])
-    ds[var] = ds[var].astype("float32").assign_attrs(hrrr_attrs)
-    ds = ds.assign_attrs(hrrr_attrs)
-
-    if write_to_disk:
-        output_dir.mkdir(parents=True, exist_ok=True)
-        if filepath.exists():
-            filepath.unlink()
-        ds.to_netcdf(filepath)
-    
-    return ds
+        logger.error(f"Error fetching {var.name} at {timestamp}: {e}")
+        return None
 
 
-def all_state_shapes(
-        clobber: bool = False, 
-        state_boundaries_url: str | None = None,
-        shapefile_path: Path | None = None,
-    ) -> gpd.GeoDataFrame:
+async def run_async_conus_var(
+    var: HRRRVar,
+    missing_timestamps: list[datetime],
+    concurrency_limit: int = 10
+) -> dict[datetime, xr.Dataset]:
     """
-    Get all US state shapes from either a local shapefile or a URL.
-    If the shapefile already exists and clobber is False, it will return the existing shapes.
-    If the shapefile does not exist, it will download the shapes from the URL and save them to the specified path.
-    if the shapefile env url is not set, it use "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip".
-    :param clobber: bool, optional
-        If True, will overwrite the existing shapefile if it exists. Defaults to False.
-    :return: gpd.GeoDataFrame
-        A GeoDataFrame containing the shapes of all US states.
+    Executes multiple downloads with a semaphore to prevent crashing.
+    returns dictionary of timestamps and retrieved datasets - if a fetch fails, that timestamp and dataset are not included.
+    that might happen if the dataset is not present in the hrrrzarr s3 archive for example.
     """
-    state_boundaries_url_str = str(state_boundaries_url if state_boundaries_url else "https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip")
-    shapefile_path = shapefile_path.resolve() if shapefile_path else Path("./shapefiles").resolve()
-    state_boundaries_file_name = Path(state_boundaries_url_str.split("/")[-1]).with_suffix(".shp")
-    all_state_shapes_path = shapefile_path / state_boundaries_file_name.stem / state_boundaries_file_name
-    if all_state_shapes_path.exists() and not clobber:
-        all_states = gpd.read_file(all_state_shapes_path)
-    else:
-        all_states = gpd.read_file(state_boundaries_url_str)
+    fs = await get_anon_async_fs()
+    semaphore = asyncio.Semaphore(concurrency_limit)
+
+    async def sem_task(timestamp: datetime) -> xr.Dataset | None:
+        async with semaphore:
+            return await async_conus_var(var=var, timestamp=timestamp, fs=fs)
+
+    tasks = [sem_task(timestamp) for timestamp in missing_timestamps]
+    results = await asyncio.gather(*tasks)
+    return {
+        ts: ds for ts, ds in zip(missing_timestamps, results) if ds is not None
+    }
+
+
+async def store_and_register_single_file(
+    timestamp: datetime,
+    ds: xr.Dataset,
+    var: HRRRVar,
+    s3: S3Interface,
+    postgis: PostGISRasterInterface,
+    perf_collector: RequestPerfCollector | None = None,
+) -> datetime:
+    """
+    Pipeline for a single HRRRVar ds: Upload to S3 then register in postGIS.
+    """
     try:
-        all_state_shapes_path.parent.mkdir(parents=True, exist_ok=True)
-        all_states.to_file(all_state_shapes_path)
+        async with async_timed_step(perf_collector, "s3_upload", var=var.value, timestamp=str(timestamp)):
+            s3_url = await s3.async_upload(ds=ds, var=var, timestamp=timestamp)
+        if not s3_url:
+            logger.error(f"Failed S3 upload for {timestamp}")
+            return None
+
+        # to_thread because subprocess run raster2pgsql is a blocking OS call
+        async with async_timed_step(perf_collector, "register_raster", var=var.value, timestamp=str(timestamp)):
+            await asyncio.to_thread(
+                postgis.register_raster,
+                geotiff_path=s3_url,
+                data_var=var,
+                timepoint=timestamp
+            )
+        return timestamp
+
     except Exception as e:
-        logger.warning(f"Failed to save all US states shapefile to {all_state_shapes_path}: {e}")
-
-    return all_states
-
-
-def get_state_shape(
-    state: CONUSState, 
-    path_only: bool = False, 
-    output_dir: Path | None = None,
-    clobber: bool = False,
-    shapefile_path: Path | None = None,
-    state_boundaries_url: str | None = None,
-) -> gpd.GeoDataFrame:
-    """
-    Get the shape of a specific US state from either a local shapefile or a URL.
-    If the shapefile already exists and clobber is False, it will return the existing shape.
-    If the shapefile does not exist, it will download the shapes from the URL and save them to the specified path.
-    :param state: CONUSState
-    :param path_only: bool, optional
-        If True, will return the path to the shapefile instead of the GeoDataFrame. Defaults to False.
-    :param output_dir: Path, optional
-        The directory to save the shapefile. If None, will use the SHAPEFILE_PATH environment variable, if that doesn't exist, defaults to: "./weather_api_data/state_shapefiles"
-    :param clobber: bool, optional
-        If True, will overwrite the existing shapefile if it exists. Defaults to False.
-    :return: gpd.GeoDataFrame or Path
-        A GeoDataFrame containing the shape of the specified state, or the path to the shapefile if path_only is True.
-    """
-    if not output_dir:
-        basepath = shapefile_path.resolve() if shapefile_path else Path("./weather_api_data/state_shapefiles")
-        output_dir = basepath / f"{state.value}"
-    filename = f"cb_2018_us_state_{state.value}.shp"
-    filepath = output_dir / filename
-    filepath.parent.mkdir(parents=True, exist_ok=True)
-    if filepath.exists() and not clobber:
-        if path_only:
-            return filepath
-        return gpd.read_file(filepath)
-
-    # create shape file if it doesn't exist
-    us_states = all_state_shapes(shapefile_path=shapefile_path, state_boundaries_url=state_boundaries_url)
-    state_shape = us_states[us_states["STUSPS"] == state.value]
-    filepath.parent.mkdir(exist_ok=True, parents=True)
-    state_shape = state_shape.to_crs(epsg=4326)
-    try:
-        state_shape.to_file(filepath)
-    except Exception as e:
-        logger.warning(f"Failed to save state shape for {state.value} to {filepath}: {e}")
-    
-    if path_only:
-        return filepath
-    return state_shape
+        logger.error(f"Error processing {timestamp}: {e}")
+        return None
 
 
-def upload_missing_data_to_s3_and_db(
+async def pipeline_single_timestamp(
+    ts: datetime,
+    var: HRRRVar,
+    fs: s3fs.S3FileSystem,
+    s3: S3Interface,
+    postgis: PostGISRasterInterface,
+    semaphore: asyncio.Semaphore,
+    perf_collector: RequestPerfCollector | None = None,
+) -> datetime:
+    async with semaphore:
+        async with async_timed_step(perf_collector, "hrrrzarr_download", var=var.value, timestamp=str(ts)):
+            ds = await async_conus_var(var=var, timestamp=ts, fs=fs)
+        if not ds: return None
+
+        # store data in local s3, register in postgis
+        result = await store_and_register_single_file(
+            timestamp=ts, 
+            ds=ds, 
+            var=var, 
+            s3=s3, 
+            postgis=postgis, 
+            perf_collector=perf_collector
+        )
+        return result
+
+
+async def upload_missing_data_to_s3_and_db(
     var: HRRRVar,
     timestamps: list[datetime],
     postgis: PostGISRasterInterface,
     s3: S3Interface,
-) -> list[str]:
+    dask_client: Client | None = None,
+    max_workers: int | None = None,
+    perf_collector: "RequestPerfCollector | None" = None,
+) -> list[datetime]:
     """
-    For var and list timestamps check if var is present in postGIS, if not present: 
-        1. download var 
+    Asynchronously download data from HRRR Zarr archive
+    For var and list timestamps check if var is present in postGIS, if not:
+        1. download var
         2. store in S3
         3. register in postGIS
-    return: None
+
+    :param var: HRRR var to download
+    :param timestamps: list of time stamps
+    :param postgis: PostGISRasterInterface
+    :param s3: S3Interface
+    :param client: dask.distributed.Client, default None - sets up dask for parallel execution
+    :return: list of timestamps of files for var available in DB either pre-existing or successfully (downloaded from HRRR, uploaded to S3, and) registered in the raster DB
     """
-    missing_timestamps = [
-        timestamp for timestamp in timestamps
-        if not postgis.raster_data_exists(var=var, timestamp=timestamp)
-    ]
-    missing_files_downloaded_from_hrrrzarr = {}
-    for timestamp in missing_timestamps:
-        try:
-            missing_files_downloaded_from_hrrrzarr[timestamp] = conus_var(
-                var=var, 
-                timestamp=timestamp, 
-                write_to_disk=False
-            )
-        except Exception as e:
-            logger.error(f"failed to download {var} data for {timestamp} from HRRR zarr")
+    # config dask
+    if not dask_client:
+        dask_client = Client(threads_per_worker=1, memory_limit="2GB")
 
-    missing_files_uploaded_to_s3 = {}
-    for timestamp, ds in missing_files_downloaded_from_hrrrzarr.items():
-        s3_url = s3.upload(ds=ds)
-        if s3_url:
-            missing_files_uploaded_to_s3[timestamp] = s3_url
+    if not max_workers:
+        max_workers = max(1, os.cpu_count())
 
-        else:
-            logger.error(f"skipping, failed s3 data upload for: {var=} {timestamp=}")
-            continue
+    with timed_step(perf_collector, "get_missing_timestamps", var=var.value, n_requested=len(timestamps)):
+        missing_timestamps = postgis.get_missing_timestamps(var=var, timestamps=timestamps)
+    if not missing_timestamps:
+        logger.info(f"all {len(timestamps)} request {var.value} time stamps in postGIS!")
+        return timestamps
 
-    for timestamp, s3_url in missing_files_uploaded_to_s3.items():
-        # register data on s3 in postgis
-        postgis.register_raster(
-            geotiff_path=s3_url, 
-            data_var=var, 
-            timepoint=timestamp,
+    existing_timestamps = [ts for ts in timestamps if ts not in missing_timestamps]
+    logger.info(f"{len(timestamps)} {var.value} time stamps requested")
+    logger.info(f"{len(missing_timestamps)} missing {var.value} time stamps: {missing_timestamps}")
+    logger.info(f"{len(existing_timestamps)} existing {var.value} time stamps: {existing_timestamps}")
+
+    logger.info(f"Beginning HRRRzarr S3 download...")
+    fs = await get_anon_async_fs()
+    semaphore = asyncio.Semaphore(10) # number of concurrent download, upload, and registration, tasks
+    tasks = [
+        pipeline_single_timestamp(
+            ts=ts, var=var, fs=fs, s3=s3, postgis=postgis, semaphore=semaphore,
+            perf_collector=perf_collector,
         )
-    
+        for ts in missing_timestamps
+    ]
+    successful_timestamps = []
+    for coro in asyncio.as_completed(tasks):
+        ts = await coro
+        if ts: successful_timestamps.append(ts)
+
+    return sorted(existing_timestamps + successful_timestamps)
+
 
 def fetch_data(
-    var: HRRRVar, 
-    start_timestamp: datetime, 
+    var: HRRRVar,
+    start_timestamp: datetime,
     end_timestamp: datetime,
-    shape: CONUSState| BoundingBox | Point, 
+    shape: CONUSState | CONUSBoundingBox | CONUSPoint,
     postgis: PostGISRasterInterface,
     s3: S3Interface,
-    export_epsg: int = 4236
+    dask_client: Client,
+    export_epsg: int = 4236,
+    perf_collector: "RequestPerfCollector | None" = None,
 ) -> xr.DataArray | None:
     """
     fetch specific data from the database
@@ -305,17 +263,31 @@ def fetch_data(
         var: HRRR variable to fetch
         timestamp: year, month, day and hour of data to fetch
         shape: state, boundingbox or point to fetch
-        epsg: projection to return the data in 
+        epsg: projection to return the data in
 
     """
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
-    upload_missing_data_to_s3_and_db( 
-        var=var, timestamps=timestamps, postgis=postgis, s3=s3
-    )
-    return postgis.fetch(
-        var=var,
-        timestamps=timestamps,
-        shape=shape, 
-        export_epsg=export_epsg
-    )
+
+    with timed_step(perf_collector, "upload_pipeline_total", var=var.value, n_timestamps=len(timestamps)):
+        available_timestamps = asyncio.run(
+            upload_missing_data_to_s3_and_db(
+                var=var,
+                timestamps=timestamps,
+                postgis=postgis,
+                s3=s3,
+                dask_client=dask_client,
+                perf_collector=perf_collector,
+            )
+        )
+    if available_timestamps:
+        logger.info(f"{var} data available in postgis for {available_timestamps}")
+
+    with timed_step(perf_collector, "postgis_fetch", var=var.value, shape_type=type(shape).__name__):
+        result = postgis.fetch(
+            var=var,
+            timestamps=available_timestamps,
+            shape=shape,
+            export_epsg=export_epsg
+        )
+    return result
