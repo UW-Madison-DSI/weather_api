@@ -1,7 +1,8 @@
 import os
+import psycopg
 from pydantic import BaseModel
 from sqlalchemy import select, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from datetime import datetime, timezone, timedelta
 from fastapi import FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
@@ -12,6 +13,18 @@ from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
     get_current_user, admin_only, generate_api_key, generate_session_token
 )
+
+POSTGRES_HOST: str = os.environ.get("POSTGRES_HOST", "postgis")
+POSTGRES_PORT: str = os.environ.get("POSTGRES_PORT", "5432")
+
+
+def _postgis_conn() -> psycopg.Connection:
+    user = os.environ.get("POSTGRES_USER", "postgres")
+    password = os.environ.get("POSTGRES_PASSWORD", "")
+    db = os.environ.get("POSTGRES_DB", "weatherdb")
+    return psycopg.connect(
+        f"postgresql://{user}:{password}@{POSTGRES_HOST}:{POSTGRES_PORT}/{db}"
+    )
 
 
 class StatusMessage(BaseModel):
@@ -254,3 +267,74 @@ def delete_user(
         status="success",
         message=f"User id:{target_id} with email:{target_email} and all associated sessions deleted."
     )
+
+
+@key_admin_app.get("/all-keys")
+def all_keys(
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db)
+) -> dict:
+    """Return all API keys across all users with owner details. Admin only."""
+    keys = db.query(APIKey).options(joinedload(APIKey.owner)).all()
+    return {
+        "keys": [
+            {
+                "id": k.id,
+                "user_email": k.owner.email if k.owner else None,
+                "key_id": k.key_hash[:12] + "...",
+                "prefix": k.prefix,
+                "tier": k.tier,
+                "key_type": k.key_type,
+                "is_active": k.is_active,
+                "created": k.created.isoformat() if k.created else None,
+                "expiry": k.expiry.isoformat() if k.expiry else None,
+                "last_used": k.last_used.isoformat() if k.last_used else None,
+            }
+            for k in keys
+        ]
+    }
+
+
+@key_admin_app.get("/catalog-stats")
+def catalog_stats(admin: User = Depends(admin_only)) -> dict:
+    """Return summary statistics for the PostGIS raster catalog. Admin only."""
+    try:
+        with _postgis_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT COUNT(*) AS total_tiles,
+                           MIN(timepoint) AS oldest_timepoint,
+                           MAX(timepoint) AS newest_timepoint
+                    FROM conus_raster_catalog
+                """)
+                row = cur.fetchone()
+                summary = {
+                    "total_tiles": row[0],
+                    "oldest_timepoint": row[1].isoformat() if row[1] else None,
+                    "newest_timepoint": row[2].isoformat() if row[2] else None,
+                }
+
+                cur.execute("""
+                    SELECT data_var,
+                           storage_type,
+                           COUNT(*) AS tile_count,
+                           MIN(timepoint) AS oldest,
+                           MAX(timepoint) AS newest
+                    FROM conus_raster_catalog
+                    GROUP BY data_var, storage_type
+                    ORDER BY data_var, storage_type
+                """)
+                cols = [d.name for d in cur.description]
+                by_variable = [
+                    {
+                        **dict(zip(cols[:2], r[:2])),
+                        "tile_count": r[2],
+                        "oldest": r[3].isoformat() if r[3] else None,
+                        "newest": r[4].isoformat() if r[4] else None,
+                    }
+                    for r in cur.fetchall()
+                ]
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}")
+
+    return {"summary": summary, "by_variable": by_variable}

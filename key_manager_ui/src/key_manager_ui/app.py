@@ -138,7 +138,7 @@ else:
 
             with st.expander("Manage Users"):
                 u_to_del = st.selectbox("Select User ID to Delete", options=[u['id'] for u in data['users']])
-                
+
                 @st.dialog("Confirm Deletion")
                 def delete_user_dialog(user_id):
                     st.error(f"DANGER: Permanent deletion of User ID: {user_id}")
@@ -153,8 +153,69 @@ else:
                                     error_detail = del_res.json().get('detail', 'Unknown error')
                                 except Exception:
                                     error_detail = f"Server returned HTML (Status: {del_res.status_code}). Check your API URL/Mount point."
-                                
+
                                 st.error(f"Login failed: {error_detail}: {del_res.json()}")
 
                 if st.button("Delete User", key="del_btn"):
                     delete_user_dialog(u_to_del)
+
+        st.divider()
+
+        # --- SECTION 3: API KEY USAGE ---
+        st.subheader("🔑 API Key Usage")
+        with get_client() as client:
+            keys_resp = client.get("/all-keys")
+        if keys_resp.status_code == 200:
+            keys_data = keys_resp.json().get("keys", [])
+            if keys_data:
+                df_all_keys = pd.DataFrame(keys_data)
+                # Put user_email first for readability
+                col_order = ["user_email", "key_id", "prefix", "tier", "key_type",
+                             "is_active", "created", "expiry", "last_used"]
+                col_order = [c for c in col_order if c in df_all_keys.columns]
+                st.dataframe(df_all_keys[col_order], use_container_width=True)
+            else:
+                st.info("No API keys have been generated yet.")
+        else:
+            st.error("Could not load key usage data.")
+
+        st.divider()
+
+        # --- SECTION 4: RASTER CATALOG ---
+        st.subheader("🗄️ Raster Catalog")
+        with get_client() as client:
+            cat_resp = client.get("/catalog-stats")
+        if cat_resp.status_code == 200:
+            cat_data = cat_resp.json()
+            summary = cat_data.get("summary", {})
+
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Total Tiles", f"{summary.get('total_tiles', 0):,}")
+            oldest = summary.get("oldest_timepoint", "")
+            newest = summary.get("newest_timepoint", "")
+            col2.metric("Oldest Timepoint", oldest[:16].replace("T", " ") if oldest else "—")
+            col3.metric("Newest Timepoint", newest[:16].replace("T", " ") if newest else "—")
+
+            by_var = cat_data.get("by_variable", [])
+            if by_var:
+                df_cat = pd.DataFrame(by_var)
+
+                # Bar chart: total tiles per variable
+                chart_df = df_cat.groupby("data_var")["tile_count"].sum().rename("Tiles")
+                st.bar_chart(chart_df)
+
+                # Storage type breakdown if mixed
+                if df_cat["storage_type"].nunique() > 1:
+                    st.caption("Breakdown by variable and storage type")
+                    pivot = df_cat.pivot_table(
+                        index="data_var", columns="storage_type",
+                        values="tile_count", aggfunc="sum", fill_value=0
+                    )
+                    st.bar_chart(pivot)
+
+                st.caption("Full detail")
+                st.dataframe(df_cat, use_container_width=True)
+        elif cat_resp.status_code == 503:
+            st.warning(f"Raster catalog unavailable: {cat_resp.json().get('detail')}")
+        else:
+            st.error("Could not load catalog statistics.")
