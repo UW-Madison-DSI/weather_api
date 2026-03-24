@@ -28,7 +28,11 @@ if "user_info" not in st.session_state:
 # --- AUTHENTICATION UI ---
 if st.session_state.auth_cookies is None:
     st.title("🔐 HRRR Data API Portal")
-    
+
+    # Show success banner when redirected back after email confirmation
+    if st.query_params.get("registered") == "true":
+        st.success("Account confirmed! You can now log in.")
+
     # We use a selectbox or radio to switch between Login, Register, and Reset
     choice = st.radio("Choose Action", ["Login", "Register", "Reset Password"], horizontal=True)
 
@@ -48,18 +52,18 @@ if st.session_state.auth_cookies is None:
                             error_detail = resp.json().get('detail', 'Unknown error')
                         except Exception:
                             error_detail = f"Server returned HTML (Status: {resp.status_code}). Check your API URL/Mount point."
-                        
+
                         st.error(f"Login failed: {error_detail}")
 
     elif choice == "Register":
         with st.form("reg_form"):
             reg_email = st.text_input("Email")
             reg_pass = st.text_input("Password", type="password")
-            if st.form_submit_button("Create Account"):
+            if st.form_submit_button("Request Access"):
                 with httpx.Client(base_url=API_URL) as client:
                     resp = client.post("/register", data={"email": reg_email, "password": reg_pass})
                     if resp.status_code == 200:
-                        st.success("Registration successful! Please login.")
+                        st.success("Check your email for a confirmation link.")
                     else:
                         st.error(resp.json().get('detail'))
 

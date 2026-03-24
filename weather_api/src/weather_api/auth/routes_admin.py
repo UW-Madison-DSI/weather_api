@@ -3,15 +3,19 @@ from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone, timedelta
-from fastapi import FastAPI, Depends, Form, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from weather_api.auth.models import APIKey, User, UserSession
+from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken
 from weather_api.auth.database import get_auth_db
 from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
     get_current_user, admin_only, generate_api_key, generate_session_token
 )
+from weather_api.auth.email import send_registration_email
+
+STREAMLIT_URL: str = os.environ.get("STREAMLIT_URL", "http://localhost:8080")
+REGISTRATION_TOKEN_EXPIRY_HOURS: int = 24
 
 
 class StatusMessage(BaseModel):
@@ -41,19 +45,70 @@ MINIMUM_PASSWORD_LENGTH: int = int(os.environ.get("MINIMUM_PASSWORD_LENGTH", 8))
 
 @key_admin_app.post("/register", response_model=StatusMessage)
 def register(
-    email: str = Form(...), 
-    password: str = Form(...), 
+    background_tasks: BackgroundTasks,
+    email: str = Form(...),
+    password: str = Form(...),
     db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
-    """register new users"""
+    """Request registration — sends a confirmation email with an activation link."""
     if db.query(User).filter(User.email == email).first():
-        raise HTTPException(status_code=400, detail="Username taken")
+        raise HTTPException(status_code=400, detail="Email already registered")
     if len(password) < MINIMUM_PASSWORD_LENGTH:
         raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
-    new_user = User(email=email, hashed_password=hash_password(password))
-    db.add(new_user)
+
+    # Prevent duplicate pending requests
+    existing_token = db.query(RegistrationToken).filter(
+        RegistrationToken.email == email,
+        RegistrationToken.used == False,  # noqa: E712
+        RegistrationToken.expires > datetime.now(timezone.utc),
+    ).first()
+    if existing_token:
+        raise HTTPException(
+            status_code=400,
+            detail="A confirmation email has already been sent. Please check your inbox."
+        )
+
+    token = generate_session_token()
+    expires = datetime.now(timezone.utc) + timedelta(hours=REGISTRATION_TOKEN_EXPIRY_HOURS)
+    reg_token = RegistrationToken(
+        email=email,
+        hashed_password=hash_password(password),
+        token=token,
+        expires=expires,
+    )
+    db.add(reg_token)
     db.commit()
-    return StatusMessage(status="success", message="User registered successfully")
+
+    background_tasks.add_task(send_registration_email, email, token)
+    return StatusMessage(status="success", message="Check your email for a confirmation link.")
+
+
+@key_admin_app.get("/confirm-registration")
+def confirm_registration(
+    token: str,
+    db: Session = Depends(get_auth_db)
+) -> RedirectResponse:
+    """Activate a new user account via the emailed confirmation link."""
+    reg_token = db.query(RegistrationToken).filter(
+        RegistrationToken.token == token
+    ).first()
+
+    if not reg_token:
+        raise HTTPException(status_code=400, detail="Invalid or expired confirmation link.")
+    if reg_token.used:
+        raise HTTPException(status_code=400, detail="This confirmation link has already been used.")
+    if reg_token.expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This confirmation link has expired. Please register again.")
+
+    # Create the user (guard against edge case where admin pre-created the account)
+    if not db.query(User).filter(User.email == reg_token.email).first():
+        new_user = User(email=reg_token.email, hashed_password=reg_token.hashed_password)
+        db.add(new_user)
+
+    reg_token.used = True
+    db.commit()
+
+    return RedirectResponse(url=f"{STREAMLIT_URL}?registered=true", status_code=302)
 
 
 @key_admin_app.post("/login", response_model=StatusMessage)

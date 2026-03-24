@@ -36,11 +36,22 @@ class APIKey(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     key_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    prefix: Mapped[str] = mapped_column(String(12), default="sk_") 
+    prefix: Mapped[str] = mapped_column(String(12), default="sk_")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     owner: Mapped["User"] = relationship(back_populates="keys")
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(timezone.utc))
     expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=None, nullable=True)
     last_used: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    tier: Mapped[str] = mapped_column(String(64)) 
-    key_type: Mapped[str] = mapped_column(String(64)) 
+    tier: Mapped[str] = mapped_column(String(64))
+    key_type: Mapped[str] = mapped_column(String(64))
+
+
+class RegistrationToken(Base):
+    __tablename__ = "registration_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    hashed_password: Mapped[str] = mapped_column(String(255))
+    token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(timezone.utc))
+    expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[bool] = mapped_column(Boolean, default=False) 
