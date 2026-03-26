@@ -162,7 +162,9 @@ else:
         st.divider()
 
         # --- SECTION 3: API KEY USAGE ---
-        st.subheader("🔑 API Key Usage")
+        _col_key_hdr, _col_key_btn = st.columns([8, 1])
+        _col_key_hdr.subheader("🔑 API Key Usage")
+        _col_key_btn.button("🔄 Refresh", key="refresh_keys")
         with get_client() as client:
             keys_resp = client.get("/all-keys")
         if keys_resp.status_code == 200:
@@ -182,7 +184,9 @@ else:
         st.divider()
 
         # --- SECTION 4: RASTER CATALOG ---
-        st.subheader("🗄️ Raster Catalog")
+        _col_cat_hdr, _col_cat_btn = st.columns([8, 1])
+        _col_cat_hdr.subheader("🗄️ Raster Catalog")
+        _col_cat_btn.button("🔄 Refresh", key="refresh_catalog")
         with get_client() as client:
             cat_resp = client.get("/catalog-stats")
         if cat_resp.status_code == 200:
