@@ -28,7 +28,7 @@ if "user_info" not in st.session_state:
 
 # --- AUTHENTICATION UI ---
 if st.session_state.auth_cookies is None:
-    st.title("🔐 HRRR Data API Portal")
+    st.title("HRRR Data API Portal")
 
     # Show success banners when redirected back after email confirmation or password reset
     if st.query_params.get("registered") == "true":
@@ -145,10 +145,10 @@ else:
             st.rerun()
         data = dash_resp.json()
 
-    st.title(f"👋 Dashboard")
+    st.title(f"Dashboard")
 
     # --- SECTION 1: API KEYS (Always visible to everyone) ---
-    st.header("🔑 Your API Keys")
+    st.header("Your API Keys")
     if data.get('user_keys'):
         # Convert to DataFrame for a cleaner look
         df_keys = pd.DataFrame(data['user_keys'])
@@ -156,12 +156,12 @@ else:
     else:
         st.info("No active API keys found.")
 
-    if st.button("➕ Generate New Key", type="primary"):
+    if st.button("Generate New Key", type="primary"):
         with get_client() as client:
             gen_resp = client.post("/keys/generate")
             if gen_resp.status_code == 200:
                 new_key_data = gen_resp.json()
-                st.warning("⚠️ SAVE THIS KEY NOW! It will not be shown again.")
+                st.warning("SAVE THIS KEY NOW! It will not be shown again.")
                 st.code(new_key_data['value'], language="text")
                 if st.button("I've saved my key"):
                     st.rerun()
@@ -177,7 +177,7 @@ else:
 
     # --- SECTION 2: ADMIN CONSOLE (Only visible to Admins) ---
     if data['role'] == "admin":
-        st.header("🛠️ Admin Console")
+        st.header("Admin Console")
         st.subheader("User Directory")
         if data.get('users'):
             df_users = pd.DataFrame(data['users'])
@@ -210,8 +210,8 @@ else:
 
         # --- SECTION 3: API KEY USAGE ---
         _col_key_hdr, _col_key_btn = st.columns([8, 1])
-        _col_key_hdr.subheader("🔑 API Key Usage")
-        _col_key_btn.button("🔄 Refresh", key="refresh_keys")
+        _col_key_hdr.subheader("API Key Usage")
+        _col_key_btn.button("Refresh", key="refresh_keys")
         with get_client() as client:
             keys_resp = client.get("/all-keys")
         if keys_resp.status_code == 200:
@@ -232,8 +232,8 @@ else:
 
         # --- SECTION 4: RASTER CATALOG ---
         _col_cat_hdr, _col_cat_btn = st.columns([8, 1])
-        _col_cat_hdr.subheader("🗄️ Raster Catalog")
-        _col_cat_btn.button("🔄 Refresh", key="refresh_catalog")
+        _col_cat_hdr.subheader("Raster Catalog")
+        _col_cat_btn.button("Refresh", key="refresh_catalog")
         with get_client() as client:
             cat_resp = client.get("/catalog-stats")
         if cat_resp.status_code == 200:
