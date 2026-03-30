@@ -7,16 +7,17 @@ from datetime import datetime, timezone, timedelta
 from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken
+from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken
 from weather_api.auth.database import get_auth_db
 from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
     get_current_user, admin_only, generate_api_key, generate_session_token
 )
-from weather_api.auth.email import send_registration_email
+from weather_api.auth.email import send_registration_email, send_password_reset_email
 
 STREAMLIT_URL: str = os.environ.get("STREAMLIT_URL", "http://localhost:8080")
 REGISTRATION_TOKEN_EXPIRY_HOURS: int = 24
+PASSWORD_RESET_TOKEN_EXPIRY_HOURS: int = 1
 
 POSTGRES_HOST: str = os.environ.get("POSTGRES_HOST", "postgis")
 POSTGRES_PORT: str = os.environ.get("POSTGRES_PORT", "5432")
@@ -214,6 +215,96 @@ def reset_password(
         status="success",
         message="Password updated successfully. All other devices logged out."
     )
+
+@key_admin_app.post("/request-password-reset", response_model=StatusMessage)
+def request_password_reset(
+    background_tasks: BackgroundTasks,
+    email: str = Form(...),
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """Request a password reset link via email."""
+    user = db.query(User).filter(User.email == email).first()
+    # Always return the same message to avoid leaking whether an email is registered
+    generic_response = StatusMessage(
+        status="success",
+        message="If that email is registered, you'll receive a reset link shortly."
+    )
+    if not user:
+        return generic_response
+
+    # Prevent duplicate pending requests
+    existing_token = db.query(PasswordResetToken).filter(
+        PasswordResetToken.email == email,
+        PasswordResetToken.used == False,  # noqa: E712
+        PasswordResetToken.expires > datetime.now(timezone.utc),
+    ).first()
+    if existing_token:
+        return generic_response
+
+    token = generate_session_token()
+    expires = datetime.now(timezone.utc) + timedelta(hours=PASSWORD_RESET_TOKEN_EXPIRY_HOURS)
+    reset_token = PasswordResetToken(email=email, token=token, expires=expires)
+    db.add(reset_token)
+    db.commit()
+
+    background_tasks.add_task(send_password_reset_email, email, token)
+    return generic_response
+
+
+@key_admin_app.get("/confirm-password-reset")
+def confirm_password_reset(
+    token: str,
+    db: Session = Depends(get_auth_db)
+) -> RedirectResponse:
+    """Validate the reset token from the email link and redirect to the UI."""
+    reset_token = db.query(PasswordResetToken).filter(
+        PasswordResetToken.token == token
+    ).first()
+
+    if not reset_token:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+    if reset_token.used:
+        raise HTTPException(status_code=400, detail="This reset link has already been used.")
+    if reset_token.expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+
+    return RedirectResponse(url=f"{STREAMLIT_URL}?reset_token={token}", status_code=302)
+
+
+@key_admin_app.post("/complete-password-reset", response_model=StatusMessage)
+def complete_password_reset(
+    token: str = Form(...),
+    new_password: str = Form(...),
+    db: Session = Depends(get_auth_db)
+) -> StatusMessage:
+    """Set a new password using a valid reset token."""
+    reset_token = db.query(PasswordResetToken).filter(
+        PasswordResetToken.token == token
+    ).first()
+
+    if not reset_token:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+    if reset_token.used:
+        raise HTTPException(status_code=400, detail="This reset link has already been used.")
+    if reset_token.expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+    if len(new_password) < MINIMUM_PASSWORD_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+
+    user = db.query(User).filter(User.email == reset_token.email).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    user.hashed_password = hash_password(new_password)
+    reset_token.used = True
+
+    # Invalidate all existing sessions
+    db.query(UserSession).filter(UserSession.user_id == user.id).delete()
+
+    db.commit()
+
+    return StatusMessage(status="success", message="Password updated successfully. Please log in.")
+
 
 # --- DASHBOARDS ---
 
