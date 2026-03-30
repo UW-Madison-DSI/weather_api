@@ -1,0 +1,8 @@
+[server]
+runOnSave = true
+# Use "poll" as the file watcher type for better compatibility in container environments
+fileWatcherType = "poll" 
+
+[browser]
+# Set to false to avoid opening browser automatically from the container
+gatherUsageStats = false 
