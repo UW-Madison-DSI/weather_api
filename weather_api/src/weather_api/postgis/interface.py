@@ -174,6 +174,25 @@ class PostGISRasterInterface:
         logger.info(f"{data_exists=}")
         return data_exists
 
+    def get_registered_pairs(self) -> set[tuple[str, datetime]]:
+        """Return set of (data_var, timepoint) tuples currently registered in PostGIS."""
+        query = sql.SQL(
+            "SELECT DISTINCT data_var, timepoint FROM {schema}.{table}"
+        ).format(
+            schema=sql.Identifier(self.schema_name),
+            table=sql.Identifier(self.table_name),
+        )
+        with psycopg.connect(self.postgres_connection_string) as conn:
+            with conn.cursor() as cur:
+                try:
+                    rows = cur.execute(query).fetchall()
+                    conn.commit()
+                except psycopg.Error as e:
+                    conn.rollback()
+                    logger.error(f"get_registered_pairs failed: {e}")
+                    return set()
+        return {(row[0], row[1]) for row in rows}
+
     def register_raster(
         self,
         geotiff_path: Path | str,
