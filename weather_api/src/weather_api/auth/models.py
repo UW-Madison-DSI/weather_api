@@ -1,5 +1,5 @@
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
-from sqlalchemy import String, Boolean, ForeignKey, DateTime, Integer
+from sqlalchemy import String, Boolean, ForeignKey, DateTime, Integer, BigInteger, Index
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -44,6 +44,7 @@ class APIKey(Base):
     last_used: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tier: Mapped[str] = mapped_column(String(64))
     key_type: Mapped[str] = mapped_column(String(64))
+    usages: Mapped[list["APIKeyUsageRecord"]] = relationship(back_populates="api_key", cascade="all, delete-orphan")
 
 
 class RegistrationToken(Base):
@@ -65,3 +66,15 @@ class PasswordResetToken(Base):
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(timezone.utc))
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class APIKeyUsageRecord(Base):
+    __tablename__ = "api_key_usage_records"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    api_key_id: Mapped[int] = mapped_column(ForeignKey("api_keys.id", ondelete="CASCADE"), nullable=False, index=True)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True, default=datetime.now(timezone.utc))
+    endpoint_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    output_format: Mapped[str] = mapped_column(String(16), nullable=False)
+    bytes_returned: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    api_key: Mapped["APIKey"] = relationship(back_populates="usages")
+    __table_args__ = (Index("ix_usage_api_key_id_timestamp", "api_key_id", "timestamp"),)

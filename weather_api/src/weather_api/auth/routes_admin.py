@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken
+from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken, APIKeyUsageRecord
 from weather_api.auth.database import get_auth_db
 from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
@@ -609,6 +609,165 @@ def all_keys(
             }
             for k in keys
         ]
+    }
+
+
+@key_admin_app.get("/usage/summary")
+def usage_summary(
+    include_lifetime: bool = False,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> dict:
+    """Top-10 API keys by usage. Last-7-day data always returned; lifetime data opt-in. Admin only."""
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+
+    week_sq = (
+        db.query(
+            APIKeyUsageRecord.api_key_id,
+            func.count(APIKeyUsageRecord.id).label("week_requests"),
+            func.sum(APIKeyUsageRecord.bytes_returned).label("week_bytes"),
+        )
+        .filter(APIKeyUsageRecord.timestamp >= week_ago)
+        .group_by(APIKeyUsageRecord.api_key_id)
+        .subquery()
+    )
+
+    if include_lifetime:
+        lifetime_sq = (
+            db.query(
+                APIKeyUsageRecord.api_key_id,
+                func.count(APIKeyUsageRecord.id).label("total_requests"),
+                func.sum(APIKeyUsageRecord.bytes_returned).label("total_bytes"),
+            )
+            .group_by(APIKeyUsageRecord.api_key_id)
+            .subquery()
+        )
+        rows = (
+            db.query(
+                APIKey,
+                User.email.label("user_email"),
+                func.coalesce(week_sq.c.week_requests, 0).label("week_requests"),
+                func.coalesce(week_sq.c.week_bytes, 0).label("week_bytes"),
+                func.coalesce(lifetime_sq.c.total_requests, 0).label("total_requests"),
+                func.coalesce(lifetime_sq.c.total_bytes, 0).label("total_bytes"),
+            )
+            .join(User, APIKey.user_id == User.id)
+            .outerjoin(week_sq, week_sq.c.api_key_id == APIKey.id)
+            .outerjoin(lifetime_sq, lifetime_sq.c.api_key_id == APIKey.id)
+            .order_by(func.coalesce(lifetime_sq.c.total_bytes, 0).desc())
+            .limit(10)
+            .all()
+        )
+        return {
+            "include_lifetime": True,
+            "keys": [
+                {
+                    "key_id": k.id,
+                    "is_active": k.is_active,
+                    "key_hash_preview": k.key_hash[:12] + "...",
+                    "user_email": email,
+                    "week_requests": week_req,
+                    "week_bytes": week_b,
+                    "total_requests": total_req,
+                    "total_bytes": total_b,
+                    "last_used": k.last_used.isoformat() if k.last_used else None,
+                }
+                for k, email, week_req, week_b, total_req, total_b in rows
+            ],
+        }
+    else:
+        rows = (
+            db.query(
+                APIKey,
+                User.email.label("user_email"),
+                func.coalesce(week_sq.c.week_requests, 0).label("week_requests"),
+                func.coalesce(week_sq.c.week_bytes, 0).label("week_bytes"),
+            )
+            .join(User, APIKey.user_id == User.id)
+            .outerjoin(week_sq, week_sq.c.api_key_id == APIKey.id)
+            .order_by(func.coalesce(week_sq.c.week_bytes, 0).desc())
+            .limit(10)
+            .all()
+        )
+        return {
+            "include_lifetime": False,
+            "keys": [
+                {
+                    "key_id": k.id,
+                    "is_active": k.is_active,
+                    "key_hash_preview": k.key_hash[:12] + "...",
+                    "user_email": email,
+                    "week_requests": week_req,
+                    "week_bytes": week_b,
+                    "total_requests": None,
+                    "total_bytes": None,
+                    "last_used": k.last_used.isoformat() if k.last_used else None,
+                }
+                for k, email, week_req, week_b in rows
+            ],
+        }
+
+
+@key_admin_app.get("/usage/search")
+def usage_search(
+    search: str | None = None,
+    search_type: Literal["email", "key_hash"] = "email",
+    key_status: Literal["active", "inactive", "all"] = "all",
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> dict:
+    """Paginated usage record search. Admin only."""
+    import math
+    query = (
+        db.query(APIKeyUsageRecord, APIKey, User)
+        .join(APIKey, APIKeyUsageRecord.api_key_id == APIKey.id)
+        .join(User, APIKey.user_id == User.id)
+    )
+    if search:
+        if search_type == "email":
+            query = query.filter(User.email.ilike(f"%{search}%"))
+        else:
+            query = query.filter(APIKey.key_hash.like(f"{search}%"))
+    if key_status == "active":
+        query = query.filter(APIKey.is_active == True)  # noqa: E712
+    elif key_status == "inactive":
+        query = query.filter(APIKey.is_active == False)  # noqa: E712
+    if start_date:
+        query = query.filter(APIKeyUsageRecord.timestamp >= start_date)
+    if end_date:
+        query = query.filter(APIKeyUsageRecord.timestamp <= end_date)
+
+    total = query.count()
+    rows = (
+        query
+        .order_by(APIKeyUsageRecord.timestamp.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": max(1, math.ceil(total / page_size)),
+        "records": [
+            {
+                "id": rec.id,
+                "key_id": key.id,
+                "is_active": key.is_active,
+                "timestamp": rec.timestamp.isoformat() if rec.timestamp else None,
+                "endpoint_type": rec.endpoint_type,
+                "output_format": rec.output_format,
+                "bytes_returned": rec.bytes_returned,
+                "key_hash_preview": key.key_hash[:12] + "...",
+                "user_email": user.email,
+            }
+            for rec, key, user in rows
+        ],
     }
 
 

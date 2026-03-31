@@ -29,10 +29,13 @@ def verify_api_key(
     
     if not key_record:
         raise HTTPException(
-            status_code=403, 
+            status_code=403,
             detail="Unauthorized: Invalid API Key"
         )
-    
+
+    key_record.last_used = datetime.now(timezone.utc)
+    db.commit()
+
     return key_record
 
 

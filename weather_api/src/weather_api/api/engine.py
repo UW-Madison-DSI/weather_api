@@ -46,7 +46,7 @@ def get_data(
     output_format: Literal["json", "netcdf", "geotiff"],
     dask_client: Client,
     perf_collector: RequestPerfCollector | None = None,
-) -> xr.DataArray:
+) -> tuple[dict | Response, int]:
     """
     Fetch and subset HRRR data based on the request and shape.
     :param request: Request object containing parameters.
@@ -111,9 +111,9 @@ def format_result_da(
         result_da,
         output_format: Literal["json", "netcdf", "geotiff"],
         headers: dict[str, Any] | None = None
-    ) -> dict | Response:
+    ) -> tuple[dict | Response, int]:
     """
-    Convert results data array to API output format
+    Convert results data array to API output format. Returns (response, byte_count).
     """
     if result_da is None:
         raise HTTPException(status_code=204, detail="Request processed successfully, but no data found.")
@@ -125,8 +125,7 @@ def format_result_da(
                 content=nc_bytes,
                 media_type="application/octet-stream",
                 headers=headers,
-                # media_type="application/x-netcdf")
-            )
+            ), len(nc_bytes)
 
         case "geotiff":
             geotiff_bytes_buffer = BytesIO()
@@ -141,9 +140,8 @@ def format_result_da(
                 content=geotiff_bytes,
                 media_type="application/octet-stream",
                 headers=headers,
-                # media_type="image/tiff")
-            )
+            ), len(geotiff_bytes)
 
         case "json":
             json_data = result_da.to_dict()
-            return json_data
+            return json_data, len(json.dumps(json_data, default=str).encode())

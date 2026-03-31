@@ -8,7 +8,7 @@ from fastapi.security import APIKeyHeader
 from fastapi.responses import FileResponse
 from typing import Annotated, Literal, Callable
 from fastapi import (
-    FastAPI, Query, Depends, APIRouter, Response, Request
+    FastAPI, Query, Depends, APIRouter, Response, Request, BackgroundTasks
 )
 from logging.handlers import RotatingFileHandler, QueueHandler, QueueListener                                                                                                                                                
 
@@ -20,8 +20,10 @@ from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 from weather_api.auth.database import init_auth_db
+from weather_api.auth.models import APIKey
 from weather_api.auth.security import verify_api_key
 from weather_api.auth.routes_admin import key_admin_app
+from weather_api.auth.usage import record_usage
 
 LOG_PATH = Path(os.environ.get("LOG_PATH", "./logs"))                                                                                                                                                                        
 LOG_PATH.mkdir(exist_ok=True)                             
@@ -118,11 +120,13 @@ def point(
     request: Annotated[PointRequest, Query()],
     output_format: Literal["json", "netcdf"],
     http_request: Request,
+    background_tasks: BackgroundTasks,
+    api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
     """
     Fetch HRRR data for a defined point and time-range in the contiguous US.
     """
-    return get_data(
+    result, byte_count = get_data(
         request=request,
         postgis=postgis,
         s3=s3,
@@ -130,6 +134,8 @@ def point(
         dask_client=dask_client,
         perf_collector=http_request.state.perf,
     )
+    background_tasks.add_task(record_usage, api_key_record.id, "point", output_format, byte_count)
+    return result
 
 
 @protected_router.get("/boundingbox/{output_format}/")
@@ -137,11 +143,13 @@ def boundingbox(
     request: Annotated[BBoxRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
     http_request: Request,
+    background_tasks: BackgroundTasks,
+    api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
     """
     Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
     """
-    return get_data(
+    result, byte_count = get_data(
         request=request,
         postgis=postgis,
         s3=s3,
@@ -149,6 +157,8 @@ def boundingbox(
         dask_client=dask_client,
         perf_collector=http_request.state.perf,
     )
+    background_tasks.add_task(record_usage, api_key_record.id, "boundingbox", output_format, byte_count)
+    return result
 
 
 @protected_router.get("/state/{output_format}/")
@@ -156,11 +166,13 @@ def state(
     request: Annotated[StateRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
     http_request: Request,
+    background_tasks: BackgroundTasks,
+    api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
     """
     Fetch HRRR data for a particular State and time-range in the contiguous US.
     """
-    return get_data(
+    result, byte_count = get_data(
         request=request,
         postgis=postgis,
         s3=s3,
@@ -168,6 +180,8 @@ def state(
         dask_client=dask_client,
         perf_collector=http_request.state.perf,
     )
+    background_tasks.add_task(record_usage, api_key_record.id, "state", output_format, byte_count)
+    return result
 
 app.include_router(protected_router)
 
