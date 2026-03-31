@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
-from weather_api.hrrr.data import upload_missing_data_to_s3_and_db
+from weather_api.hrrr.data import upload_missing_data_to_s3_and_db, _should_store_indb
 from weather_api.s3 import S3Interface, full_s3_url, s3_object_name
 
 
@@ -29,7 +29,7 @@ def _cache_single_var(
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     dask_client: Client,
-    in_db: bool,
+    retention_months: int,
     max_retries: int,
 ) -> dict[datetime, str]:
     """
@@ -67,6 +67,7 @@ def _cache_single_var(
                     postgis=postgis,
                     s3=s3,
                     dask_client=dask_client,
+                    retention_months=retention_months,
                 )
             )
         except Exception as e:
@@ -88,7 +89,7 @@ def _cache_single_var(
                     geotiff_path=s3_path,
                     data_var=var,
                     timepoint=ts,
-                    in_db=in_db,
+                    in_db=_should_store_indb(ts, retention_months),
                 )
                 still_missing.remove(ts)
                 logger.info(f"[{var.value}] {ts}: repaired from S3")
@@ -120,7 +121,7 @@ def cache_range(
     end: datetime,
     postgis: PostGISRasterInterface,
     dask_client: Client,
-    in_db: bool = False,
+    retention_months: int = 0,
     max_retries: int = 3,
 ) -> dict[HRRRVar, dict[datetime, str]]:
     """
@@ -146,7 +147,7 @@ def cache_range(
         end: inclusive end datetime (UTC)
         postgis: PostGISRasterInterface instance
         dask_client: Dask client for parallel zarr downloads within each var
-        in_db: if True, register new rasters as in-DB tiles (default: out-DB / S3 reference)
+        retention_months: timepoints within this many months of now are registered as in-DB tiles; 0 = all out-DB
         max_retries: download+register attempts per var before marking as not_in_archive
 
     Returns:
@@ -174,7 +175,7 @@ def cache_range(
                 postgis=postgis,
                 s3=s3,
                 dask_client=dask_client,
-                in_db=in_db,
+                retention_months=retention_months,
                 max_retries=max_retries,
             )
         except Exception as e:

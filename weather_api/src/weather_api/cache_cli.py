@@ -12,6 +12,7 @@ Via pixi (local dev):
 """
 
 
+import os
 import sys
 import logging
 import argparse
@@ -88,10 +89,12 @@ def main() -> None:
         help="Inclusive end datetime in UTC, e.g. 2025-07-31T23",
     )
     parser.add_argument(
-        "--in-db",
-        action="store_true",
-        default=False,
-        help="Register rasters as in-DB tiles instead of out-DB S3 references",
+        "--retention-months",
+        type=int,
+        default=int(os.environ.get("INDB_RETENTION_MONTHS", "0")),
+        metavar="N",
+        help="Timepoints within N months of now are registered as in-DB tiles. "
+             "Defaults to INDB_RETENTION_MONTHS env var (0 = all out-DB)",
     )
     parser.add_argument(
         "--max-retries",
@@ -132,7 +135,7 @@ def main() -> None:
             end=args.end,
             postgis=postgis,
             dask_client=dask_client,
-            in_db=args.in_db,
+            retention_months=args.retention_months,
             max_retries=args.max_retries,
         )
 

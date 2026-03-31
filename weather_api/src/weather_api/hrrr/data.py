@@ -128,12 +128,21 @@ async def run_async_conus_var(
     }
 
 
+def _should_store_indb(timestamp: datetime, retention_months: int) -> bool:
+    """Return True if timestamp is recent enough to warrant in-DB storage."""
+    if retention_months <= 0:
+        return False
+    cutoff = datetime.now() - timedelta(days=retention_months * 30)
+    return timestamp >= cutoff
+
+
 async def store_and_register_single_file(
     timestamp: datetime,
     ds: xr.Dataset,
     var: HRRRVar,
     s3: S3Interface,
     postgis: PostGISRasterInterface,
+    in_db: bool = False,
     perf_collector: RequestPerfCollector | None = None,
 ) -> datetime:
     """
@@ -152,7 +161,8 @@ async def store_and_register_single_file(
                 postgis.register_raster,
                 geotiff_path=s3_url,
                 data_var=var,
-                timepoint=timestamp
+                timepoint=timestamp,
+                in_db=in_db,
             )
         return timestamp
 
@@ -168,6 +178,7 @@ async def pipeline_single_timestamp(
     s3: S3Interface,
     postgis: PostGISRasterInterface,
     semaphore: asyncio.Semaphore,
+    retention_months: int = 0,
     perf_collector: RequestPerfCollector | None = None,
 ) -> datetime:
     async with semaphore:
@@ -175,13 +186,15 @@ async def pipeline_single_timestamp(
             ds = await async_conus_var(var=var, timestamp=ts, fs=fs)
         if not ds: return None
 
+        in_db = _should_store_indb(ts, retention_months)
         # store data in local s3, register in postgis
         result = await store_and_register_single_file(
-            timestamp=ts, 
-            ds=ds, 
-            var=var, 
-            s3=s3, 
-            postgis=postgis, 
+            timestamp=ts,
+            ds=ds,
+            var=var,
+            s3=s3,
+            postgis=postgis,
+            in_db=in_db,
             perf_collector=perf_collector
         )
         return result
@@ -194,6 +207,7 @@ async def upload_missing_data_to_s3_and_db(
     s3: S3Interface,
     dask_client: Client | None = None,
     max_workers: int | None = None,
+    retention_months: int = 0,
     perf_collector: "RequestPerfCollector | None" = None,
 ) -> list[datetime]:
     """
@@ -234,7 +248,7 @@ async def upload_missing_data_to_s3_and_db(
     tasks = [
         pipeline_single_timestamp(
             ts=ts, var=var, fs=fs, s3=s3, postgis=postgis, semaphore=semaphore,
-            perf_collector=perf_collector,
+            retention_months=retention_months, perf_collector=perf_collector
         )
         for ts in missing_timestamps
     ]
@@ -266,6 +280,7 @@ def fetch_data(
         epsg: projection to return the data in
 
     """
+    retention_months = int(os.environ.get("INDB_RETENTION_MONTHS", "0"))
     total_hours = int((end_timestamp - start_timestamp).total_seconds() / 3600)
     timestamps = [start_timestamp + timedelta(hours=h) for h in range(total_hours + 1)] # add one here to match sql query BETWEEN logic
 
@@ -277,6 +292,7 @@ def fetch_data(
                 postgis=postgis,
                 s3=s3,
                 dask_client=dask_client,
+                retention_months=retention_months,
                 perf_collector=perf_collector,
             )
         )
