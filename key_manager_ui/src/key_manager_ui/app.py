@@ -17,7 +17,7 @@ def get_client():
     )
 
 
-st.set_page_config(page_title="HRRR Data API Portal", layout="wide")
+st.set_page_config(page_title="HRRR Data API User Portal", layout="wide")
 
 st.markdown(
     "<style>#MainMenu {visibility: hidden;}</style>",
@@ -33,7 +33,14 @@ if "user_info" not in st.session_state:
 
 # --- AUTHENTICATION UI ---
 if st.session_state.auth_cookies is None:
-    st.title("HRRR Data API Portal")
+    st.markdown(
+        """<style>
+        [data-testid="stSidebar"] {display: none;}
+        [data-testid="collapsedControl"] {display: none;}
+        </style>""",
+        unsafe_allow_html=True,
+    )
+    st.title("HRRR Data API User Portal")
 
     # Show success banners when redirected back after email confirmation or password reset
     if st.query_params.get("registered") == "true":
@@ -185,35 +192,6 @@ else:
     # --- SECTION 2: ADMIN CONSOLE (Only visible to Admins) ---
     if data['role'] == "admin":
         st.header("Admin Console")
-        st.subheader("User Directory")
-        if data.get('users'):
-            df_users = pd.DataFrame(data['users'])
-            st.dataframe(df_users, use_container_width=True)
-
-            with st.expander("Manage Users"):
-                u_to_del = st.selectbox("Select User ID to Delete", options=[u['id'] for u in data['users']])
-
-                @st.dialog("Confirm Deletion")
-                def delete_user_dialog(user_id):
-                    st.error(f"DANGER: Permanent deletion of User ID: {user_id}")
-                    if st.button("I understand, delete now", type="primary"):
-                        with get_client() as client:
-                            del_res = client.post(f"/users/{user_id}/delete")
-                            if del_res.status_code == 200:
-                                st.success("User deleted")
-                                st.rerun()
-                            else:
-                                try:
-                                    error_detail = del_res.json().get('detail', 'Unknown error')
-                                except Exception:
-                                    error_detail = f"Server returned HTML (Status: {del_res.status_code}). Check your API URL/Mount point."
-
-                                st.error(f"Login failed: {error_detail}: {del_res.json()}")
-
-                if st.button("Delete User", key="del_btn"):
-                    delete_user_dialog(u_to_del)
-
-        st.divider()
 
         # --- SECTION 3: API KEY USAGE ---
         _col_key_hdr, _col_key_btn = st.columns([8, 1])

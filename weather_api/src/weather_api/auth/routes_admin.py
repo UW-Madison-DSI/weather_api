@@ -3,6 +3,7 @@ import psycopg
 from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session, joinedload
+from typing import Literal
 from datetime import datetime, timezone, timedelta
 from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
@@ -46,6 +47,10 @@ class DashboardMessage(BaseModel):
     email: str
     user_keys: list[dict[str, str | bool | int] | None] | None = None
     users: list[dict[str, str | bool | int]] | None = None
+
+
+class BulkUserIdsRequest(BaseModel):
+    user_ids: list[int]
 
 
 key_admin_app = FastAPI(
@@ -323,20 +328,11 @@ def dashboard(
         for k in user_keys
     ]
     if user.is_admin:
-        all_users = db.query(User).all()
-        all_users = [
-                {
-                    "id": u.id, 
-                    "email": u.email, 
-                    "is_admin": u.is_admin
-                } 
-            for u in all_users
-        ]
         return DashboardMessage(
             role="admin",
             email=user.email,
             user_keys=user_keys,
-            users=all_users
+            users=None,
         )
     
     return DashboardMessage(
@@ -346,6 +342,179 @@ def dashboard(
     )
 
 # --- ACTIONS ---
+
+@key_admin_app.get("/users")
+def list_users(
+    search: str | None = None,
+    search_type: Literal["email", "key_prefix"] = "email",
+    page: int = 1,
+    page_size: int = 50,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> dict:
+    """Paginated, filtered user list. Admin only."""
+    key_count_subq = (
+        db.query(APIKey.user_id, func.count(APIKey.id).label("key_count"))
+        .group_by(APIKey.user_id)
+        .subquery()
+    )
+    base_query = db.query(
+        User,
+        func.coalesce(key_count_subq.c.key_count, 0).label("key_count"),
+    ).outerjoin(key_count_subq, key_count_subq.c.user_id == User.id)
+
+    if search:
+        if search_type == "key_prefix":
+            base_query = (
+                base_query
+                .join(APIKey, APIKey.user_id == User.id)
+                .filter(APIKey.key_hash.like(f"{search}%"))
+                .distinct()
+            )
+        else:
+            base_query = base_query.filter(User.email.ilike(f"%{search}%"))
+
+    total = base_query.count()
+    rows = (
+        base_query
+        .order_by(User.created.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    import math
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": max(1, math.ceil(total / page_size)),
+        "users": [
+            {
+                "id": u.id,
+                "email": u.email,
+                "is_admin": u.is_admin,
+                "key_count_limit": u.key_count_limit,
+                "key_count": key_count,
+                "created": u.created.isoformat() if u.created else None,
+            }
+            for u, key_count in rows
+        ],
+    }
+
+
+@key_admin_app.get("/users/{user_id}/keys")
+def get_user_keys(
+    user_id: int,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> dict:
+    """Return all API keys for a specific user. Admin only."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    keys = db.query(APIKey).filter(APIKey.user_id == user_id).all()
+    return {
+        "user_id": user_id,
+        "email": user.email,
+        "keys": [
+            {
+                "id": k.id,
+                "key_hash_preview": k.key_hash[:12] + "...",
+                "prefix": k.prefix,
+                "is_active": k.is_active,
+                "tier": k.tier,
+                "key_type": k.key_type,
+                "created": k.created.isoformat() if k.created else None,
+                "expiry": k.expiry.isoformat() if k.expiry else None,
+                "last_used": k.last_used.isoformat() if k.last_used else None,
+            }
+            for k in keys
+        ],
+    }
+
+
+@key_admin_app.post("/users/bulk-delete", response_model=StatusMessage)
+def bulk_delete_users(
+    body: BulkUserIdsRequest,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> StatusMessage:
+    """Delete multiple users by ID. Silently skips the acting admin's own ID. Admin only."""
+    safe_ids = [uid for uid in body.user_ids if uid != admin.id]
+    users = db.query(User).filter(User.id.in_(safe_ids)).all()
+    count = len(users)
+    try:
+        for u in users:
+            db.delete(u)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Bulk deletion failed: {str(e)}")
+    return StatusMessage(status="success", message=f"{count} user(s) deleted.")
+
+
+@key_admin_app.post("/users/{user_id}/promote", response_model=StatusMessage)
+def promote_user(
+    user_id: int,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> StatusMessage:
+    """Promote a user to admin. Idempotent. Admin only."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if user.is_admin:
+        return StatusMessage(status="success", message=f"{user.email} is already an admin.")
+    user.is_admin = True
+    db.commit()
+    return StatusMessage(status="success", message=f"{user.email} promoted to admin.")
+
+
+@key_admin_app.post("/keys/{key_id}/deactivate", response_model=StatusMessage)
+def deactivate_key(
+    key_id: int,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> StatusMessage:
+    """Set a key inactive. Idempotent. Admin only."""
+    key = db.query(APIKey).filter(APIKey.id == key_id).first()
+    if not key:
+        raise HTTPException(status_code=404, detail="Key not found.")
+    key.is_active = False
+    db.commit()
+    return StatusMessage(status="success", message="Key deactivated.")
+
+
+@key_admin_app.post("/keys/{key_id}/reactivate", response_model=StatusMessage)
+def reactivate_key(
+    key_id: int,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> StatusMessage:
+    """Set a key active. Idempotent. Admin only."""
+    key = db.query(APIKey).filter(APIKey.id == key_id).first()
+    if not key:
+        raise HTTPException(status_code=404, detail="Key not found.")
+    key.is_active = True
+    db.commit()
+    return StatusMessage(status="success", message="Key reactivated.")
+
+
+@key_admin_app.post("/keys/{key_id}/delete", response_model=StatusMessage)
+def delete_key(
+    key_id: int,
+    admin: User = Depends(admin_only),
+    db: Session = Depends(get_auth_db),
+) -> StatusMessage:
+    """Permanently delete an API key. Admin only."""
+    key = db.query(APIKey).filter(APIKey.id == key_id).first()
+    if not key:
+        raise HTTPException(status_code=404, detail="Key not found.")
+    preview = key.key_hash[:12] + "..."
+    db.delete(key)
+    db.commit()
+    return StatusMessage(status="success", message=f"Key {preview} permanently deleted.")
+
 
 @key_admin_app.post("/keys/generate", response_model=StatusMessage)
 def create_key(
