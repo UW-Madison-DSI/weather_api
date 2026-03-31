@@ -5,4 +5,7 @@ fileWatcherType = "poll"
 
 [browser]
 # Set to false to avoid opening browser automatically from the container
-gatherUsageStats = false 
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"

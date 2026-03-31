@@ -19,6 +19,11 @@ def get_client():
 
 st.set_page_config(page_title="HRRR Data API Portal", layout="wide")
 
+st.markdown(
+    "<style>#MainMenu {visibility: hidden;}</style>",
+    unsafe_allow_html=True,
+)
+
 if "auth_cookies" not in st.session_state:
     st.session_state.auth_cookies = None
 if "user_info" not in st.session_state:
@@ -82,7 +87,7 @@ if st.session_state.auth_cookies is None:
 
         elif choice == "Register":
             with st.form("reg_form"):
-                reg_email = st.text_input("Email")
+                reg_email = st.text_input("Email (@wisc.edu)")
                 reg_pass = st.text_input(f"Password (minimum {MINIMUM_PASSWORD_LENGTH} characters)", type="password")
                 reg_pass_confirm = st.text_input("Confirm Password", type="password")
                 if st.form_submit_button("Request Access"):
