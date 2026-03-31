@@ -167,7 +167,9 @@ else:
             if gen_resp.status_code == 200:
                 new_key_data = gen_resp.json()
                 st.warning("SAVE THIS KEY NOW! It will not be shown again.")
-                st.code(new_key_data['value'], language="text")
+                key_val = new_key_data.get('value', '')
+                hash_val = new_key_data.get('key_hash', '')
+                st.code(f"Key:  {key_val}\nHash: {hash_val}", language="text")
                 if st.button("I've saved my key"):
                     st.rerun()
             else:

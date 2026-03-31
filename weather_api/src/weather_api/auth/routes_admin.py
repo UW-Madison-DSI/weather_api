@@ -38,6 +38,7 @@ class StatusMessage(BaseModel):
     email: str | None = None
     is_admin: bool | None = None
     value: str | None = None
+    key_hash: str | None = None
 
 
 class DashboardMessage(BaseModel):
@@ -371,8 +372,9 @@ def create_key(
         db.commit()
         return StatusMessage(
             status="success",
-            message="Copy this key, it won't be shown again", 
+            message="Copy this key, it won't be shown again",
             value=plain,
+            key_hash=hashed,
         )
     
     else:
