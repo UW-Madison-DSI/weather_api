@@ -188,7 +188,7 @@ if summary_rows:
 
     event_sum = st.dataframe(
         df_sum_display,
-        use_container_width=True,
+        width='stretch',
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
@@ -313,7 +313,7 @@ else:
 
     event_rec = st.dataframe(
         df_rec_display,
-        use_container_width=True,
+        width='stretch',
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",

@@ -771,6 +771,76 @@ def usage_search(
     }
 
 
+@key_admin_app.get("/catalog-coverage")
+def catalog_coverage(
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    admin: User = Depends(admin_only),
+) -> dict:
+    """Contiguous data coverage segments per variable/storage_type. Admin only."""
+    try:
+        with _postgis_conn() as conn:
+            with conn.cursor() as cur:
+                params: dict = {}
+                where = ""
+                if start_date:
+                    where += " AND timepoint >= %(start_date)s"
+                    params["start_date"] = start_date
+                if end_date:
+                    where += " AND timepoint < %(end_date)s"
+                    params["end_date"] = end_date
+
+                cur.execute(f"""
+                    WITH ordered AS (
+                        SELECT data_var, storage_type, timepoint,
+                               LAG(timepoint) OVER (
+                                   PARTITION BY data_var, storage_type
+                                   ORDER BY timepoint
+                               ) AS prev_tp
+                        FROM conus_raster_catalog
+                        WHERE 1=1 {where}
+                    ),
+                    gaps AS (
+                        SELECT data_var, storage_type, timepoint,
+                               CASE WHEN prev_tp IS NULL
+                                         OR timepoint - prev_tp > interval '1 hour 30 minutes'
+                                    THEN 1 ELSE 0 END AS is_new_segment
+                        FROM ordered
+                    ),
+                    grps AS (
+                        SELECT data_var, storage_type, timepoint,
+                               SUM(is_new_segment) OVER (
+                                   PARTITION BY data_var, storage_type
+                                   ORDER BY timepoint
+                               ) AS grp
+                        FROM gaps
+                    )
+                    SELECT data_var, storage_type,
+                           MIN(timepoint) AS seg_start,
+                           MAX(timepoint) AS seg_end,
+                           COUNT(*) AS timepoint_count
+                    FROM grps
+                    GROUP BY data_var, storage_type, grp
+                    ORDER BY data_var, storage_type, seg_start
+                """, params)
+                rows = cur.fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}")
+
+    return {
+        "segments": [
+            {
+                "data_var": r[0],
+                "storage_type": r[1],
+                "start": r[2].isoformat(),
+                "end": r[3].isoformat(),
+                "timepoint_count": r[4],
+            }
+            for r in rows
+        ]
+    }
+
+
 @key_admin_app.get("/catalog-stats")
 def catalog_stats(admin: User = Depends(admin_only)) -> dict:
     """Return summary statistics for the PostGIS raster catalog. Admin only."""
