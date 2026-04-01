@@ -137,7 +137,7 @@ app = FastAPI(
         "da = ds.to_array().squeeze('variable')\n"
         "```\n\n"
         "### GeoTIFF\n\n"
-        "NB: GeoTIFFs will have time represented by band. The value of band is an incrementing integer starting at 1, not timestamp values.\n"
+        "NB: GeoTIFFs will have time represented by band. The value of band is an incrementing integer starting at 1, not timestamp values.\n\n"
         "`rioxarray` requires a file path (not a buffer) — write to a temp file first:\n\n"
         "```python\n"
         "import httpx, rioxarray, tempfile, os\n\n"
