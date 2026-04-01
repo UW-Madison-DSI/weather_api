@@ -190,12 +190,7 @@ def upload_dataset_to_s3(
         buffer.seek(0)
         try:
             object_name = s3_object_name(var=var, timestamp=timestamp)
-            logger.info(f"{object_name=}")
-            
-            buckets_response = s3_client.list_buckets()
-            buckets_list = [bucket["Name"] for bucket in buckets_response["Buckets"]]
-            logger.info(f"{buckets_list=}")
-            
+            logger.info(f"uploading to S3: {object_name=}")
             _ = s3_client.upload_fileobj(buffer, bucket_name, object_name)
             if full_url:
                 return full_s3_url(object_name, for_postgis=for_postgis)
