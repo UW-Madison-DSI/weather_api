@@ -3,12 +3,13 @@ import queue
 import asyncio
 import logging
 from pathlib import Path
+from datetime import timedelta
 from typing import Annotated, Literal
 from fastapi.security import APIKeyHeader
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from typing import Annotated, Literal, Callable
 from fastapi import (
-    FastAPI, Query, Depends, APIRouter, Response, Request, BackgroundTasks
+    FastAPI, Query, Depends, APIRouter, Response, Request, BackgroundTasks, HTTPException
 )
 from logging.handlers import RotatingFileHandler, QueueHandler, QueueListener                                                                                                                                                
 
@@ -19,11 +20,19 @@ from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
+from pydantic import BaseModel as PydanticBaseModel
+
 from weather_api.auth.database import init_auth_db
-from weather_api.auth.models import APIKey
+from weather_api.auth.models import APIKey, BatchJob
 from weather_api.auth.security import verify_api_key
 from weather_api.auth.routes_admin import key_admin_app
 from weather_api.auth.usage import record_usage
+from weather_api.jobs import (
+    count_missing_for_request,
+    create_batch_job,
+    get_batch_job,
+    run_batch_job,
+)
 
 LOG_PATH = Path(os.environ.get("LOG_PATH", "./logs"))                                                                                                                                                                        
 LOG_PATH.mkdir(exist_ok=True)                             
@@ -46,6 +55,31 @@ logging.basicConfig(
     level=log_level,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+
+
+_MAX_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "31"))
+
+_ASYNC_202_DESCRIPTION = (
+    "**Async batch job created.** "
+    "The requested time range includes timestamps not yet cached in the database. "
+    "A background job has been queued to fetch and process the data. "
+    "Poll the `status_url` until `status` is `complete`, then download the result from `download_url`. "
+    "Job status values: `pending` → `processing` → `complete` | `error`."
+)
+
+
+class JobResponse(PydanticBaseModel):
+    """Returned with HTTP 202 when data must be fetched from the archive."""
+    job_id: str
+    status: str
+    created_at: str
+    estimated_seconds: int | None = None
+    estimated_ready_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    status_url: str
+    download_url: str
+    error_message: str | None = None
 
 
 dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
@@ -72,11 +106,61 @@ async def lifespan(app: FastAPI):
     dask_client.close()
 
 
-app = FastAPI(    
+app = FastAPI(
     title="HRRR Data API",
     version="1.0.0",
     docs_url="/docs",
-    lifespan=lifespan
+    lifespan=lifespan,
+    description=(
+        "API for accessing HRRR (High-Resolution Rapid Refresh) weather model data "
+        "for the contiguous United States.\n\n"
+        "## Async Batch Jobs\n\n"
+        "Data routes (`/point/`, `/boundingbox/`, `/state/`) operate in two modes:\n\n"
+        "- **200 OK** — all requested timestamps are cached in PostGIS. Data is returned inline.\n"
+        "- **202 Accepted** — one or more timestamps are missing from the cache. "
+        "A batch job is queued to fetch the data from the HRRRZarr archive. "
+        "The response body contains `job_id`, `status_url`, `download_url`, and `estimated_seconds`.\n\n"
+        "### Polling a job\n\n"
+        "```\nGET /api/v1/hrrr/jobs/{job_id}          # poll status\n"
+        "GET /api/v1/hrrr/jobs/{job_id}/result   # download result when status == complete\n```\n\n"
+        "Job status values: `pending` → `processing` → `complete` | `error`\n\n"
+        "## Consuming Batch Job Results\n\n"
+        "The download URL returns raw bytes (`Content-Disposition: attachment`). "
+        "Load the result as an `xarray.DataArray` based on the format requested:\n\n"
+        "### NetCDF (recommended)\n\n"
+        "```python\n"
+        "import httpx, xarray as xr\n"
+        "from io import BytesIO\n\n"
+        "r = httpx.get(download_url, headers={'X-API-Key': 'wx_...'})\n"
+        "r.raise_for_status()\n"
+        "ds = xr.open_dataset(BytesIO(r.content), engine='scipy')  # or engine='netcdf4'\n"
+        "da = ds.to_array().squeeze('variable')\n"
+        "```\n\n"
+        "### GeoTIFF\n\n"
+        "NB: GeoTIFFs will have time represented by band. The value of band is an incrementing integer starting at 1, not timestamp values.\n"
+        "`rioxarray` requires a file path (not a buffer) — write to a temp file first:\n\n"
+        "```python\n"
+        "import httpx, rioxarray, tempfile, os\n\n"
+        "r = httpx.get(download_url, headers={'X-API-Key': 'wx_...'})\n"
+        "r.raise_for_status()\n"
+        "with tempfile.NamedTemporaryFile(suffix='.tif', delete=False) as f:\n"
+        "    f.write(r.content)\n"
+        "    tmp = f.name\n"
+        "da = rioxarray.open_rasterio(tmp)\n"
+        "os.unlink(tmp)\n"
+        "```\n\n"
+        "### JSON (point endpoint only)\n\n"
+        "```python\n"
+        "import httpx, xarray as xr\n\n"
+        "r = httpx.get(download_url, headers={'X-API-Key': 'wx_...'})\n"
+        "r.raise_for_status()\n"
+        "da = xr.DataArray.from_dict(r.json())\n"
+        "# Timestamps arrive as strings — convert if needed:\n"
+        "# da['time'] = da['time'].astype('datetime64[ns]')\n"
+        "```\n\n"
+        "## Time Range Limit\n\n"
+        f"All requests are limited to a maximum of **{_MAX_RANGE_DAYS} days** per request "
+    ),
 )
 
 API_KEY_NAME = "X-API-Key"
@@ -110,12 +194,38 @@ async def perf_middleware(request: Request, call_next: Callable[[Request], Respo
     return response
 
 
+def _job_response(job: BatchJob, http_request: Request) -> dict:
+    """Build the JSON body for a 202 Accepted or job status response."""
+    data: dict = {
+        "job_id": job.id,
+        "status": job.status,
+        "created_at": job.created_at.isoformat(),
+        "estimated_seconds": job.estimated_seconds,
+        "status_url": str(http_request.url_for("job_status", job_id=job.id)),
+        "download_url": str(http_request.url_for("job_result", job_id=job.id)),
+    }
+    if job.estimated_seconds:
+        data["estimated_ready_at"] = (
+            job.created_at + timedelta(seconds=job.estimated_seconds)
+        ).isoformat()
+    if job.started_at:
+        data["started_at"] = job.started_at.isoformat()
+    if job.completed_at:
+        data["completed_at"] = job.completed_at.isoformat()
+    if job.error_message:
+        data["error_message"] = job.error_message
+    return data
+
+
 protected_router = APIRouter(
     prefix="/api/v1/hrrr",
     dependencies=[Depends(verify_api_key)]
 )
 
-@protected_router.get("/point/{output_format}/")
+@protected_router.get(
+    "/point/{output_format}/",
+    responses={202: {"model": JobResponse, "description": _ASYNC_202_DESCRIPTION}},
+)
 def point(
     request: Annotated[PointRequest, Query()],
     output_format: Literal["json", "netcdf"],
@@ -125,7 +235,19 @@ def point(
 ) -> bytes | dict:
     """
     Fetch HRRR data for a defined point and time-range in the contiguous US.
-    """
+
+    Returns **200 OK** with inline data when all requested timestamps are cached in the database.
+
+    Returns **202 Accepted** (see response schema below) when any timestamps are missing from
+    the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
+    and download from `download_url` once complete. Maximum time range: **{} days**
+    (set `MAX_TIME_RANGE_DAYS` env var to change).
+    """.format(_MAX_RANGE_DAYS)
+    has_missing, effective_n_missing = count_missing_for_request(request, postgis)
+    if has_missing:
+        job = create_batch_job(request, output_format, "point", api_key_record.id, effective_n_missing)
+        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
         postgis=postgis,
@@ -138,7 +260,10 @@ def point(
     return result
 
 
-@protected_router.get("/boundingbox/{output_format}/")
+@protected_router.get(
+    "/boundingbox/{output_format}/",
+    responses={202: {"model": JobResponse, "description": _ASYNC_202_DESCRIPTION}},
+)
 def boundingbox(
     request: Annotated[BBoxRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
@@ -148,7 +273,19 @@ def boundingbox(
 ) -> bytes | dict:
     """
     Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
-    """
+
+    Returns **200 OK** with inline data when all requested timestamps are cached in the database.
+
+    Returns **202 Accepted** (see response schema below) when any timestamps are missing from
+    the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
+    and download from `download_url` once complete. Maximum time range: **{} days**
+    (set `MAX_TIME_RANGE_DAYS` env var to change).
+    """.format(_MAX_RANGE_DAYS)
+    has_missing, effective_n_missing = count_missing_for_request(request, postgis)
+    if has_missing:
+        job = create_batch_job(request, output_format, "boundingbox", api_key_record.id, effective_n_missing)
+        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
         postgis=postgis,
@@ -161,7 +298,10 @@ def boundingbox(
     return result
 
 
-@protected_router.get("/state/{output_format}/")
+@protected_router.get(
+    "/state/{output_format}/",
+    responses={202: {"model": JobResponse, "description": _ASYNC_202_DESCRIPTION}},
+)
 def state(
     request: Annotated[StateRequest, Query()],
     output_format: Literal["netcdf", "geotiff"],
@@ -171,7 +311,19 @@ def state(
 ) -> bytes | dict:
     """
     Fetch HRRR data for a particular State and time-range in the contiguous US.
-    """
+
+    Returns **200 OK** with inline data when all requested timestamps are cached in the database.
+
+    Returns **202 Accepted** (see response schema below) when any timestamps are missing from
+    the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
+    and download from `download_url` once complete. Maximum time range: **{} days**
+    (set `MAX_TIME_RANGE_DAYS` env var to change).
+    """.format(_MAX_RANGE_DAYS)
+    has_missing, effective_n_missing = count_missing_for_request(request, postgis)
+    if has_missing:
+        job = create_batch_job(request, output_format, "state", api_key_record.id, effective_n_missing)
+        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
         postgis=postgis,
@@ -182,6 +334,49 @@ def state(
     )
     background_tasks.add_task(record_usage, api_key_record.id, "state", output_format, byte_count)
     return result
+
+
+@protected_router.get("/jobs/{job_id}", name="job_status")
+def job_status(
+    job_id: str,
+    http_request: Request,
+    api_key_record: APIKey = Depends(verify_api_key),
+) -> dict:
+    """Poll the status of a batch job. Only accessible to the key that created it."""
+    job = get_batch_job(job_id)
+    if not job or job.api_key_id != api_key_record.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return _job_response(job, http_request)
+
+
+@protected_router.get("/jobs/{job_id}/result", name="job_result")
+def job_result(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    api_key_record: APIKey = Depends(verify_api_key),
+) -> Response:
+    """Download the result of a completed batch job."""
+    job = get_batch_job(job_id)
+    if not job or job.api_key_id != api_key_record.id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status != "complete":
+        raise HTTPException(status_code=404, detail=f"Job not ready (status: {job.status})")
+    data = s3.s3_client.get_object(Bucket=s3.bucket, Key=job.result_s3_key)["Body"].read()
+    background_tasks.add_task(
+        record_usage,
+        api_key_record.id,
+        job.endpoint_type,
+        job.output_format,
+        len(data),
+    )
+    ext = job.result_s3_key.rsplit(".", 1)[-1]
+    content_type = "application/json" if ext == "json" else "application/octet-stream"
+    filename = job.result_s3_key.rsplit("/", 1)[-1]
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 app.include_router(protected_router)
 

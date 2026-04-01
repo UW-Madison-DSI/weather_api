@@ -5,13 +5,11 @@ import logging
 import pandas as pd
 from pathlib import Path
 from fastapi import Query
-from datetime import timezone
 from dotenv import load_dotenv
-from datetime import datetime, UTC
 from typing import Annotated, Optional
+from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field, model_validator
 
-# from weather_api.config import load_config
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 
 
@@ -39,8 +37,6 @@ class EPSGBounds:
         return bounds["min_lon"], bounds["max_lon"], bounds["min_lat"], bounds["max_lat"], 
 
 
-# CONFIG = load_config()
-# EPSG_BOUNDS = EPSGBounds(CONFIG.epsg_definitions_csv_path)
 EPSG_BOUNDS = EPSGBounds(Path(os.environ.get("EPSG_DEFINITIONS_CSV_PATH")))
 
 
@@ -80,13 +76,18 @@ def min_hrrr_zarr_data_date() -> datetime:
 
 
 def max_hrrr_zarr_data_date() -> datetime:
-    return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
 
+
+MAX_TIME_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "31"))
 
 DATETIME_FIELD_KWARGS = dict(
-    gt=min_hrrr_zarr_data_date(), 
+    gt=min_hrrr_zarr_data_date(),
     lt=max_hrrr_zarr_data_date(),
-    description=f"Datetime in UTC, Must be between {min_hrrr_zarr_data_date()} and {max_hrrr_zarr_data_date()}."
+    description=(
+        f"Datetime in UTC. Must be between {min_hrrr_zarr_data_date()} and {max_hrrr_zarr_data_date()}. "
+        f"The maximum allowed time range per request is {MAX_TIME_RANGE_DAYS} days "
+    )
 )
 
 class BaseRequest(BaseModel):
@@ -102,13 +103,19 @@ class BaseRequest(BaseModel):
 
         if self.timestamp > self.timestamp_end:
             self.timestamp_end, self.timestamp = self.timestamp, self.timestamp_end
-    
+
+        delta_days = (self.timestamp_end - self.timestamp).total_seconds() / 86400
+        if delta_days > MAX_TIME_RANGE_DAYS:
+            raise ValueError(
+                f"Time range of {delta_days:.1f} days exceeds the maximum of {MAX_TIME_RANGE_DAYS} days. "
+            )
+
         return self
 
 
 class PointRequest(BaseRequest):
-    lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
-    lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+    lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+    lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > -124.8, < -66.9")]
 
     def shape(self) -> CONUSPoint:
         """get shape object"""
@@ -129,10 +136,10 @@ class PointRequest(BaseRequest):
 
 
 class BBoxRequest(BaseRequest):
-    ll_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
-    ll_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
-    ur_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > -124.8, < -66.9")]
-    ur_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordiante sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+    ll_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+    ll_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > 24.4, < 49.4")]
+    ur_lon: Annotated[float, Query(description="Longitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > -124.8, < -66.9")]
+    ur_lat: Annotated[float, Query(description="Latitude value between the extremes of CONUS in your specified coordinate sytem e.g. EPSG 4326: > 24.4, < 49.4")]
 
     def shape(self) -> CONUSBoundingBox:
         """get shape object"""

@@ -20,10 +20,21 @@ def db_url() -> str:
     return f"postgresql+psycopg://{authdb_user}:{authdb_password}@postgis:5432/{authdb_name}"
 
 
+_engine: Engine | None = None
+
+
 def authdb_engine() -> Engine:
-    """set up auth db connection for sqlalchemy"""
-    authdb_url = db_url()
-    return create_engine(authdb_url)
+    """Return the shared SQLAlchemy engine (singleton). Creates it on first call."""
+    global _engine
+    if _engine is None:
+        _engine = create_engine(
+            db_url(),
+            pool_size=10,
+            max_overflow=20,
+            pool_pre_ping=True,
+            pool_recycle=1800,
+        )
+    return _engine
 
 
 def create_db_if_not_exists(engine: Engine) -> None:

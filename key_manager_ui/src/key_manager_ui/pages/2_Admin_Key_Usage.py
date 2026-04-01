@@ -15,7 +15,7 @@ def get_client():
     )
 
 
-st.set_page_config(page_title="Admin: API Key Usage Tracking", layout="wide")
+st.set_page_config(page_title="Admin: API Key Usage Tracking", layout="wide", page_icon="⛈️")
 
 st.markdown(
     "<style>#MainMenu {visibility: hidden;}</style>",

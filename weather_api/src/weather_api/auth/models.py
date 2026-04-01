@@ -1,5 +1,5 @@
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
-from sqlalchemy import String, Boolean, ForeignKey, DateTime, Integer, BigInteger, Index
+from sqlalchemy import String, Boolean, ForeignKey, DateTime, Integer, BigInteger, Index, Text
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -78,3 +78,21 @@ class APIKeyUsageRecord(Base):
     bytes_returned: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     api_key: Mapped["APIKey"] = relationship(back_populates="usages")
     __table_args__ = (Index("ix_usage_api_key_id_timestamp", "api_key_id", "timestamp"),)
+
+
+class BatchJob(Base):
+    __tablename__ = "batch_jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # UUID
+    api_key_id: Mapped[int] = mapped_column(ForeignKey("api_keys.id", ondelete="CASCADE"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20))         # pending|processing|complete|error
+    endpoint_type: Mapped[str] = mapped_column(String(16))  # point|boundingbox|state
+    output_format: Mapped[str] = mapped_column(String(16))  # json|netcdf|geotiff
+    request_params: Mapped[str] = mapped_column(Text)       # Pydantic model as JSON
+    n_missing: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # effective (parallelism-adjusted) uncached work units
+    is_all_vars: Mapped[bool] = mapped_column(Boolean, default=False)          # True when var == ALL
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(timezone.utc))
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    estimated_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    result_s3_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -30,6 +30,7 @@ if is_admin:
         st.Page("pages/1_Admin_User_Management.py", title="Admin: User Management"),
         st.Page("pages/2_Admin_Key_Usage.py", title="Admin: Key Usage"),
         st.Page("pages/3_Admin_Raster_Catalog.py", title="Admin: Raster Catalog"),
+        st.Page("pages/4_Admin_Batch_Jobs.py", title="Admin: Batch Jobs"),
     ]
 
 st.navigation(pages).run()

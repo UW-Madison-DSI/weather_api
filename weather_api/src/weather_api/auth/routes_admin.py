@@ -8,7 +8,8 @@ from datetime import datetime, timezone, timedelta
 from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
-from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken, APIKeyUsageRecord
+from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken, APIKeyUsageRecord, BatchJob
+from weather_api.jobs import _running_tasks
 from weather_api.auth.database import get_auth_db
 from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
@@ -28,8 +29,10 @@ def _postgis_conn() -> psycopg.Connection:
     user = os.environ.get("POSTGRES_USER", "postgres")
     password = os.environ.get("POSTGRES_PASSWORD", "")
     db = os.environ.get("POSTGRES_DB", "weatherdb")
+    timeout_ms = int(os.environ.get("CATALOG_QUERY_TIMEOUT_MS", "60000"))
     return psycopg.connect(
-        f"postgresql://{user}:{password}@{POSTGRES_HOST}:{POSTGRES_PORT}/{db}"
+        f"postgresql://{user}:{password}@{POSTGRES_HOST}:{POSTGRES_PORT}/{db}",
+        options=f"-c statement_timeout={timeout_ms}",
     )
 
 
@@ -884,3 +887,262 @@ def catalog_stats(admin: User = Depends(admin_only)) -> dict:
         raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}")
 
     return {"summary": summary, "by_variable": by_variable}
+
+
+# ─── BATCH JOB ENDPOINTS ──────────────────────────────────────────────────────
+
+@key_admin_app.get("/batch-jobs/active")
+def batch_jobs_active(
+    db: Session = Depends(get_auth_db),
+    _: User = Depends(admin_only),
+) -> dict:
+    """Return currently pending and processing batch jobs with API key info."""
+    rows = (
+        db.query(BatchJob, APIKey.prefix, User.email)
+        .join(APIKey, BatchJob.api_key_id == APIKey.id)
+        .join(User, APIKey.user_id == User.id)
+        .filter(BatchJob.status.in_(["pending", "processing"]))
+        .order_by(BatchJob.created_at.asc())
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    jobs = []
+    for job, prefix, email in rows:
+        if job.started_at:
+            wait_s = round((job.started_at - job.created_at).total_seconds())
+        else:
+            wait_s = round((now - job.created_at).total_seconds())
+        jobs.append({
+            "id": job.id,
+            "status": job.status,
+            "endpoint_type": job.endpoint_type,
+            "output_format": job.output_format,
+            "is_all_vars": job.is_all_vars,
+            "n_missing": job.n_missing,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "estimated_seconds": job.estimated_seconds,
+            "wait_so_far_seconds": wait_s,
+            "api_key_prefix": prefix,
+            "user_email": email,
+        })
+    return {"jobs": jobs, "total": len(jobs)}
+
+
+@key_admin_app.get("/batch-jobs/stats")
+def batch_jobs_stats(
+    start_date: str,
+    end_date: str,
+    db: Session = Depends(get_auth_db),
+    _: User = Depends(admin_only),
+) -> dict:
+    """Aggregate batch job stats for a date range, split by is_all_vars."""
+    try:
+        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
+        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid date format. Use YYYY-MM-DD.")
+
+    base = [BatchJob.created_at >= start_dt, BatchJob.created_at < end_dt]
+
+    status_counts = (
+        db.query(BatchJob.status, BatchJob.is_all_vars, func.count(BatchJob.id).label("count"))
+        .filter(*base)
+        .group_by(BatchJob.status, BatchJob.is_all_vars)
+        .all()
+    )
+
+    wait_times = (
+        db.query(
+            BatchJob.is_all_vars,
+            func.avg(func.extract("epoch", BatchJob.started_at - BatchJob.created_at)).label("avg"),
+            func.max(func.extract("epoch", BatchJob.started_at - BatchJob.created_at)).label("max"),
+        )
+        .filter(*base, BatchJob.started_at.isnot(None))
+        .group_by(BatchJob.is_all_vars)
+        .all()
+    )
+
+    proc_times = (
+        db.query(
+            BatchJob.is_all_vars,
+            func.avg(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label("avg"),
+            func.max(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label("max"),
+        )
+        .filter(
+            *base,
+            BatchJob.status == "complete",
+            BatchJob.completed_at.isnot(None),
+            BatchJob.started_at.isnot(None),
+        )
+        .group_by(BatchJob.is_all_vars)
+        .all()
+    )
+
+    hours_fetched = (
+        db.query(BatchJob.is_all_vars, func.sum(BatchJob.n_missing).label("total"))
+        .filter(*base, BatchJob.n_missing.isnot(None))
+        .group_by(BatchJob.is_all_vars)
+        .all()
+    )
+
+    top_keys = (
+        db.query(User.email, APIKey.prefix, func.count(BatchJob.id).label("job_count"))
+        .join(APIKey, BatchJob.api_key_id == APIKey.id)
+        .join(User, APIKey.user_id == User.id)
+        .filter(*base)
+        .group_by(User.email, APIKey.prefix)
+        .order_by(func.count(BatchJob.id).desc())
+        .limit(10)
+        .all()
+    )
+
+    daily = (
+        db.query(
+            func.date_trunc("day", BatchJob.created_at).label("day"),
+            BatchJob.is_all_vars,
+            BatchJob.status,
+            func.count(BatchJob.id).label("count"),
+        )
+        .filter(*base)
+        .group_by("day", BatchJob.is_all_vars, BatchJob.status)
+        .order_by("day")
+        .all()
+    )
+
+    def _f(v):
+        return float(v) if v is not None else None
+
+    return {
+        "status_counts": [
+            {"status": r.status, "is_all_vars": r.is_all_vars, "count": r.count}
+            for r in status_counts
+        ],
+        "wait_times": [
+            {"is_all_vars": r.is_all_vars, "avg_seconds": _f(r.avg), "max_seconds": _f(r.max)}
+            for r in wait_times
+        ],
+        "processing_times": [
+            {"is_all_vars": r.is_all_vars, "avg_seconds": _f(r.avg), "max_seconds": _f(r.max)}
+            for r in proc_times
+        ],
+        "hours_fetched": [
+            {"is_all_vars": r.is_all_vars, "total_hours": _f(r.total)}
+            for r in hours_fetched
+        ],
+        "top_keys": [
+            {"email": r.email, "key_prefix": r.prefix, "job_count": r.job_count}
+            for r in top_keys
+        ],
+        "daily_counts": [
+            {
+                "day": r.day.isoformat() if r.day else None,
+                "is_all_vars": r.is_all_vars,
+                "status": r.status,
+                "count": r.count,
+            }
+            for r in daily
+        ],
+    }
+
+
+@key_admin_app.get("/batch-jobs/history")
+def batch_jobs_history(
+    start_date: str,
+    end_date: str,
+    status: str | None = None,
+    is_all_vars: bool | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    db: Session = Depends(get_auth_db),
+    _: User = Depends(admin_only),
+) -> dict:
+    """Paginated batch job history with optional status and var-type filters."""
+    try:
+        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
+        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid date format.")
+
+    filters = [BatchJob.created_at >= start_dt, BatchJob.created_at < end_dt]
+    if status:
+        filters.append(BatchJob.status == status)
+    if is_all_vars is not None:
+        filters.append(BatchJob.is_all_vars == is_all_vars)
+
+    total = db.query(func.count(BatchJob.id)).filter(*filters).scalar()
+    pages = max(1, (total + page_size - 1) // page_size)
+
+    rows = (
+        db.query(BatchJob, APIKey.prefix, User.email)
+        .join(APIKey, BatchJob.api_key_id == APIKey.id)
+        .join(User, APIKey.user_id == User.id)
+        .filter(*filters)
+        .order_by(BatchJob.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    jobs = []
+    for job, prefix, email in rows:
+        wait_s = (
+            round((job.started_at - job.created_at).total_seconds())
+            if job.started_at and job.created_at else None
+        )
+        proc_s = (
+            round((job.completed_at - job.started_at).total_seconds())
+            if job.completed_at and job.started_at else None
+        )
+        jobs.append({
+            "id": job.id,
+            "status": job.status,
+            "endpoint_type": job.endpoint_type,
+            "output_format": job.output_format,
+            "is_all_vars": job.is_all_vars,
+            "n_missing": job.n_missing,
+            "created_at": job.created_at.isoformat() if job.created_at else None,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+            "wait_seconds": wait_s,
+            "processing_seconds": proc_s,
+            "estimated_seconds": job.estimated_seconds,
+            "error_message": job.error_message,
+            "api_key_prefix": prefix,
+            "user_email": email,
+        })
+
+    return {"jobs": jobs, "total": total, "pages": pages, "page": page}
+
+
+@key_admin_app.post("/batch-jobs/{job_id}/cancel")
+def cancel_batch_job(
+    job_id: str,
+    db: Session = Depends(get_auth_db),
+    _: User = Depends(admin_only),
+) -> dict:
+    """Cancel a pending or processing batch job.
+
+    For processing jobs the DB record is updated immediately and the asyncio task is
+    signalled to stop. The underlying worker thread may continue briefly until its current
+    operation (e.g. an in-flight S3 upload) finishes; its result is then discarded.
+    """
+    job = db.get(BatchJob, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status not in ("pending", "processing"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel job with status '{job.status}'",
+        )
+    job.status = "cancelled"
+    db.commit()
+
+    # Signal the asyncio task if it is registered (i.e. processing or waiting for semaphore).
+    # call_soon_threadsafe is required because this handler runs in a sync thread pool,
+    # not in the asyncio event loop thread.
+    if job_id in _running_tasks:
+        task, loop = _running_tasks[job_id]
+        loop.call_soon_threadsafe(task.cancel)
+
+    return {"status": "cancelled", "job_id": job_id}

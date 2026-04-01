@@ -16,6 +16,7 @@ def get_client():
         headers={"Accept": "application/json"}
     )
 
+st.set_page_config(page_title="HRRR Data API User Portal", layout="wide", page_icon="⛈️")
 
 # --- AUTHENTICATION UI ---
 if st.session_state.auth_cookies is None:

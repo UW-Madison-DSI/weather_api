@@ -14,7 +14,7 @@ def get_client():
     )
 
 
-st.set_page_config(page_title="Admin: User Management", layout="wide")
+st.set_page_config(page_title="Admin: User Management", layout="wide", page_icon="⛈️")
 
 st.markdown(
     "<style>#MainMenu {visibility: hidden;}</style>",
