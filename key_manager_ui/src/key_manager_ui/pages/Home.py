@@ -27,6 +27,8 @@ if st.session_state.auth_cookies is None:
         st.success("Account confirmed! You can now log in.")
     if st.query_params.get("password_reset") == "true":
         st.success("Password updated! You can now log in.")
+    if st.query_params.get("registration_sent") == "true":
+        st.success("Check your email for a confirmation link.")
 
     # If a reset token is present in the URL, show the set-new-password form directly
     reset_token = st.query_params.get("reset_token")
@@ -84,7 +86,8 @@ if st.session_state.auth_cookies is None:
                         with httpx.Client(base_url=API_URL) as client:
                             resp = client.post("/register", data={"email": reg_email, "password": reg_pass})
                             if resp.status_code == 200:
-                                st.success("Check your email for a confirmation link.")
+                                st.query_params["registration_sent"] = "true"
+                                st.rerun()
                             else:
                                 st.error(resp.json().get('detail'))
 
