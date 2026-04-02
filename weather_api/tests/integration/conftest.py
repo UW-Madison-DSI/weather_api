@@ -7,6 +7,14 @@ os.environ.setdefault(
     str(Path(__file__).parent.parent.parent / "data" / "conus_epsg_bounds_list.csv"),
 )
 
+# Stub S3 credentials so S3Interface() can construct during weather_api.main import.
+# These are never used — S3Interface is mocked in the app fixture — but main.py
+# instantiates S3Interface at module level, which runs before patches are active.
+os.environ.setdefault("MYS3_S3_ENDPOINT", "test.invalid")
+os.environ.setdefault("MYS3_ACCESS_KEY_ID", "test-key-id")
+os.environ.setdefault("MYS3_SECRET_ACCESS_KEY", "test-secret-key")
+os.environ.setdefault("MYS3_BUCKET_NAME", "test-bucket")
+
 import numpy as np
 import pytest
 import xarray as xr
