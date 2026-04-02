@@ -141,36 +141,36 @@ class TestFormatResultDa:
         assert exc_info.value.status_code == 204
 
     def test_json_output_returns_dict(self):
-        result = format_result_da(simple_da(), "json")
+        result, _ = format_result_da(simple_da(), "json")
         assert isinstance(result, dict)
 
     def test_json_dict_contains_data_key(self):
-        result = format_result_da(simple_da(), "json")
+        result, _ = format_result_da(simple_da(), "json")
         assert "data" in result
 
     def test_netcdf_output_returns_response(self):
-        result = format_result_da(simple_da(), "netcdf")
+        result, _ = format_result_da(simple_da(), "netcdf")
         assert isinstance(result, Response)
 
     def test_netcdf_response_has_bytes_content(self):
-        result = format_result_da(simple_da(), "netcdf")
+        result, _ = format_result_da(simple_da(), "netcdf")
         assert isinstance(result.body, bytes)
         assert len(result.body) > 0
 
     def test_netcdf_response_media_type(self):
-        result = format_result_da(simple_da(), "netcdf")
+        result, _ = format_result_da(simple_da(), "netcdf")
         assert result.media_type == "application/octet-stream"
 
     def test_geotiff_output_returns_response(self):
         da = MagicMock(spec=xr.DataArray)
         da.rio.to_raster.side_effect = lambda buf, **kw: buf.write(b"GIF89a_fake_tiff")
-        result = format_result_da(da, "geotiff")
+        result, _ = format_result_da(da, "geotiff")
         assert isinstance(result, Response)
 
     def test_geotiff_response_media_type(self):
         da = MagicMock(spec=xr.DataArray)
         da.rio.to_raster.side_effect = lambda buf, **kw: buf.write(b"fake_tiff_bytes")
-        result = format_result_da(da, "geotiff")
+        result, _ = format_result_da(da, "geotiff")
         assert result.media_type == "application/octet-stream"
 
     def test_geotiff_calls_rio_to_raster_with_gtiff_driver(self):
@@ -182,18 +182,18 @@ class TestFormatResultDa:
 
     def test_headers_are_attached_to_netcdf_response(self):
         headers = {"Content-Disposition": 'attachment; filename="test.nc"'}
-        result = format_result_da(simple_da(), "netcdf", headers=headers)
+        result, _ = format_result_da(simple_da(), "netcdf", headers=headers)
         assert result.headers.get("content-disposition") == 'attachment; filename="test.nc"'
 
     def test_headers_are_attached_to_geotiff_response(self):
         headers = {"Content-Disposition": 'attachment; filename="test.tif"'}
         da = MagicMock(spec=xr.DataArray)
         da.rio.to_raster.side_effect = lambda buf, **kw: buf.write(b"x")
-        result = format_result_da(da, "geotiff", headers=headers)
+        result, _ = format_result_da(da, "geotiff", headers=headers)
         assert result.headers.get("content-disposition") == 'attachment; filename="test.tif"'
 
     def test_format_result_da_no_headers_does_not_raise(self):
-        result = format_result_da(simple_da(), "json", headers=None)
+        result, _ = format_result_da(simple_da(), "json", headers=None)
         assert isinstance(result, dict)
 
 
@@ -216,7 +216,7 @@ class TestGetData:
         req = make_point_request(var=HRRRVar.TMP)
 
         with patch("weather_api.api.engine.fetch_data", return_value=da):
-            result = get_data(req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client)
+            result, _ = get_data(req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client)
 
         assert isinstance(result, dict)
 
@@ -225,7 +225,7 @@ class TestGetData:
         req = make_point_request(var=HRRRVar.TMP)
 
         with patch("weather_api.api.engine.fetch_data", return_value=da):
-            result = get_data(req, postgis=postgis, s3=s3, output_format="netcdf", dask_client=dask_client)
+            result, _ = get_data(req, postgis=postgis, s3=s3, output_format="netcdf", dask_client=dask_client)
 
         assert isinstance(result, Response)
 
@@ -274,7 +274,7 @@ class TestGetData:
             return per_var_da[var]
 
         with patch("weather_api.api.engine.fetch_data", side_effect=fake_fetch):
-            result = get_data(req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client)
+            result, _ = get_data(req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client)
 
         assert call_count == len(non_all_vars)
         assert isinstance(result, dict)
@@ -284,7 +284,7 @@ class TestGetData:
         req = make_point_request(var=HRRRVar.TMP)
 
         with patch("weather_api.api.engine.fetch_data", return_value=da):
-            result = get_data(req, postgis=postgis, s3=s3, output_format="netcdf", dask_client=dask_client)
+            result, _ = get_data(req, postgis=postgis, s3=s3, output_format="netcdf", dask_client=dask_client)
 
         assert "content-disposition" in result.headers
         assert "attachment" in result.headers["content-disposition"]
