@@ -1,28 +1,31 @@
 name: Test
 
 on:
-  # push:
-  #   branches: [ "main" ]
-  # pull_request:
-  #   types: [ "opened", "synchronize", "reopened" ]
-  #   branches: [ "main" ]
-  # workflow_call:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: ["opened", "synchronize", "reopened"]
+    branches: ["main"]
+  workflow_call:
   workflow_dispatch:
 
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: weather_api
 
     steps:
     - uses: actions/checkout@v4
     - uses: prefix-dev/setup-pixi@v0.8.14
       with:
-        pixi-version: v0.49.0
+        pixi-version: v0.51.0
+        manifest-path: weather_api/pyproject.toml
         cache: true
         cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
         environments: test
 
     - name: Run tests with pytest
-      run: |
-        pixi run -e test pytest
+      run: pixi run -e test pytest

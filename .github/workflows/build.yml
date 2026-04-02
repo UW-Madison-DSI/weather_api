@@ -1,25 +1,28 @@
 name: Build
 
 on:
-  # push:
-  #   branches: [ 'main' ]
-  #   tags: ['v*']
-  # pull_request:
-  #   paths: [
-  #           'Dockerfile',
-  #           '.dockerignore',
-  #           'pyproject.toml',
-  #           'pixi.lock',
-  #       ]
-  # release:
-  #   types: ['published']
+  push:
+    branches: ["main"]
   workflow_dispatch:
 
 jobs:
   test:
     uses: ./.github/workflows/test.yml
 
-  build:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      key_manager_ui: ${{ steps.filter.outputs.key_manager_ui }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            key_manager_ui:
+              - 'key_manager_ui/**'
+
+  build-weatherapi:
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -27,50 +30,72 @@ jobs:
       packages: write
 
     steps:
-        - name: Checkout repo
-          uses: actions/checkout@v4
-          with:
-            fetch-depth: 0
-        
-        - name: Docker meta
-          id: meta
-          uses: docker/metadata-action@v5
-          with:
-            images: |
-              ghcr.io/uw-madison-dsi/weatherapi
-            # generate Docker tags based on the following events/attributes
-            tags: |
-              type=raw,value=weatherapi
-              type=raw,value=latest
-              type=semver,pattern={{version}}
-              type=semver,pattern={{major}}.{{minor}}
-              type=sha
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-        - name: Log in to GHCR
-          if: github.event_name != 'pull_request'
-          uses: docker/login-action@v3
-          with:
-            registry: ghcr.io
-            username: ${{ github.repository_owner }} # Your Docker Hub username (stored as a secret)
-            password: ${{ secrets.GITHUB_TOKEN }} # Your Docker Hub Personal Access Token (stored as a secret)
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/uw-madison-dsi/weatherapi
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
 
-        - name: Test build
-          id: docker_build_test
-          uses: docker/build-push-action@v6
-          with:
-            context: .
-            file: Dockerfile
-            tags: ${{ steps.meta.outputs.tags }}
-            labels: ${{ steps.meta.outputs.labels }}
-            pull: true
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-        - name: Build and push Docker image
-          uses: docker/build-push-action@v5
-          with:
-            context: .
-            file: Dockerfile
-            tags: ${{ steps.meta.outputs.tags }}
-            labels: ${{ steps.meta.outputs.labels }}
-            pull: true
-            push: ${{ github.event_name != 'pull_request' }}
-        
+      - name: Build and push weatherapi image
+        uses: docker/build-push-action@v6
+        with:
+          context: weather_api
+          file: weather_api/Dockerfile
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
+
+  build-key-manager-ui:
+    needs: [test, changes]
+    if: needs.changes.outputs.key_manager_ui == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/uw-madison-dsi/key-manager-ui
+          tags: |
+            type=raw,value=latest
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push key-manager-ui image
+        uses: docker/build-push-action@v6
+        with:
+          context: key_manager_ui
+          file: key_manager_ui/Dockerfile
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: true
