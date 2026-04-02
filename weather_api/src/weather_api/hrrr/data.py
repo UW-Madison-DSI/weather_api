@@ -7,7 +7,7 @@ import xarray as xr
 from typing import Optional
 from dask.distributed import Client
 from tqdm.asyncio import tqdm_asyncio
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from weather_api.s3 import S3Interface
 from weather_api.hrrr.calculated import calculate
@@ -132,7 +132,7 @@ def _should_store_indb(timestamp: datetime, retention_months: int) -> bool:
     """Return True if timestamp is recent enough to warrant in-DB storage."""
     if retention_months <= 0:
         return False
-    cutoff = datetime.now() - timedelta(days=retention_months * 30)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=retention_months * 30)
     return timestamp >= cutoff
 
 
@@ -296,9 +296,11 @@ def fetch_data(
                 perf_collector=perf_collector,
             )
         )
-    if available_timestamps:
-        logger.info(f"{var} data available in postgis for {available_timestamps}")
+    if not available_timestamps:
+        logger.warning(f"No {var} data could be retrieved for the requested time range — skipping postgis fetch")
+        return None
 
+    logger.info(f"{var} data available in postgis for {available_timestamps}")
     with timed_step(perf_collector, "postgis_fetch", var=var.value, shape_type=type(shape).__name__):
         result = postgis.fetch(
             var=var,

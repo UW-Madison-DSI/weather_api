@@ -233,16 +233,16 @@ def point(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    """
+    f"""
     Fetch HRRR data for a defined point and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{} days**
+    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
     (set `MAX_TIME_RANGE_DAYS` env var to change).
-    """.format(_MAX_RANGE_DAYS)
+    """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
         job = create_batch_job(request, output_format, "point", api_key_record.id, effective_n_missing)
@@ -271,16 +271,16 @@ def boundingbox(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    """
+    f"""
     Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{} days**
+    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
     (set `MAX_TIME_RANGE_DAYS` env var to change).
-    """.format(_MAX_RANGE_DAYS)
+    """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
         job = create_batch_job(request, output_format, "boundingbox", api_key_record.id, effective_n_missing)
@@ -309,16 +309,16 @@ def state(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    """
+    f"""
     Fetch HRRR data for a particular State and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{} days**
+    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
     (set `MAX_TIME_RANGE_DAYS` env var to change).
-    """.format(_MAX_RANGE_DAYS)
+    """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
         job = create_batch_job(request, output_format, "state", api_key_record.id, effective_n_missing)

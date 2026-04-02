@@ -10,7 +10,7 @@ concurrently.
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from weather_api.hrrr.data import _should_store_indb
@@ -40,7 +40,7 @@ def parse_s3_key(key: str) -> tuple[HRRRVar, datetime] | None:
         month = int(datestr[4:6])
         day = int(datestr[6:8])
         hour = int(datestr[8:10])
-        return var, datetime(year, month, day, hour)
+        return var, datetime(year, month, day, hour, tzinfo=timezone.utc)
     except (ValueError, IndexError):
         return None
 

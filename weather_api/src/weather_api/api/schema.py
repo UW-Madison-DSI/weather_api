@@ -8,7 +8,7 @@ from fastapi import Query
 from dotenv import load_dotenv
 from typing import Annotated, Optional
 from datetime import datetime, timezone, timedelta
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, BeforeValidator, WithJsonSchema
 
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 
@@ -71,29 +71,68 @@ def shape_to_str(shape: CONUSPoint | CONUSBoundingBox | CONUSState) -> str:
     return str
 
 
+def _parse_flexible_datetime(value):
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        for fmt in (
+            "%Y%m%dT%H",            # 20231215T10
+            "%Y%m%dT%H%M",          # 20231215T1000
+            "%Y%m%dT%H%M%SZ",       # 20231215T100000Z
+            "%Y%m%dT%H%M%S",        # 20231215T100000
+            "%Y-%m-%dT%H:%M:%S",    # 2026-02-01T00:00:00  (no tz)
+            "%Y-%m-%dT%H:%M",       # 2026-02-01T00:00     (no tz)
+            "%Y-%m-%dT%H",          # 2026-02-01T00        (no tz)
+            "%Y-%m-%d %H:%M:%S",    # 2026-02-01 00:00:00  (no tz)
+            "%Y-%m-%d %H:%M",       # 2026-02-01 00:00     (no tz)
+            "%Y-%m-%d %H",          # 2026-02-01 00     (no tz)
+        ):
+            try:
+                return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+    return value  # let Pydantic's standard parser handle tz-aware strings
+
+
+FlexibleDatetime = Annotated[
+    datetime,
+    BeforeValidator(_parse_flexible_datetime),
+    WithJsonSchema({"type": "string", "description": "ISO 8601 datetime in UTC — standard (2023-12-15T10:30:45Z) or compact (20231215T10[30[45[Z]]])"}),
+]
+
+
+
 def min_hrrr_zarr_data_date() -> datetime:
-    return datetime(2016,8,23,14, tzinfo=timezone.utc)
+    """
+    returns datetime at one hour before first hrrr zarr entry
+    https://hrrrzarr.s3.amazonaws.com/index.html#sfc/20160823/
+    """
+    return datetime(2016,8,23,13, tzinfo=timezone.utc) 
 
 
 def max_hrrr_zarr_data_date() -> datetime:
+    """
+    returns datetime for previous hour, assumes that two hours ago data is available on HRRR archive.
+    """
     return datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
 
 
-MAX_TIME_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "31"))
+MAX_TIME_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "7"))
 
 DATETIME_FIELD_KWARGS = dict(
     gt=min_hrrr_zarr_data_date(),
     lt=max_hrrr_zarr_data_date(),
     description=(
-        f"Datetime in UTC. Must be between {min_hrrr_zarr_data_date()} and {max_hrrr_zarr_data_date()}. "
-        f"The maximum allowed time range per request is {MAX_TIME_RANGE_DAYS} days "
+        f"Datetime in UTC. Must be greater than {min_hrrr_zarr_data_date()} and less than {max_hrrr_zarr_data_date()}. "
+        f"The maximum allowed time range per request is {MAX_TIME_RANGE_DAYS} days.\n"
+        f"Expected datetime format is ISO 8601 '%Y-%m-%d[T| ]%H[:%M:%S+00:00]' or compact ISO 8601 ('%Y%m%dT%H[%M%SZ]') - minutes, seconds, tz optional"
     )
 )
 
 class BaseRequest(BaseModel):
     var: HRRRVar
-    timestamp: Annotated[datetime, Field(..., **DATETIME_FIELD_KWARGS)]
-    timestamp_end: Annotated[Optional[datetime], Field(default=None, **DATETIME_FIELD_KWARGS)]
+    timestamp: Annotated[FlexibleDatetime, Field(..., **DATETIME_FIELD_KWARGS)]
+    timestamp_end: Annotated[Optional[FlexibleDatetime], Field(default=None, **DATETIME_FIELD_KWARGS)]
     epsg: Annotated[int, Field(default=4326, description=f"EPSG code for input coordinate(s) spatial reference system, results will be returned in the same.")]
 
     @model_validator(mode='after')

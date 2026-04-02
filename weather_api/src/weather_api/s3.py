@@ -8,7 +8,7 @@ import rioxarray  # necessary for .rio.to_raster()
 import xarray as xr
 from io import BytesIO
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from botocore.config import Config as BotoCoreConfig
 from rasterio.io import MemoryFile
@@ -169,7 +169,7 @@ def upload_dataset_to_s3(
             (ds.attrs["hrrr_year"], ds.attrs["hrrr_month"], ds.attrs["hrrr_day"], ds.attrs["hrrr_hour"])
         ]
         logger.info(f"determining s3 timestamp from hrrr metadata: {year=}, {month=}, {day=}, {hour=}")
-        timestamp = datetime(year=year, month=month, day=day, hour=hour)
+        timestamp = datetime(year=year, month=month, day=day, hour=hour, tzinfo=timezone.utc)
     if not bucket_name:
         bucket_name = os.environ.get("MYS3_BUCKET_NAME")
 
