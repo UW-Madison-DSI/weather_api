@@ -13,6 +13,8 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from weather_api.hrrr.data import (
+    async_calculate_from_cached_deps,
+    pipeline_single_timestamp,
     store_and_register_single_file,
     upload_missing_data_to_s3_and_db,
     fetch_data,
@@ -325,3 +327,250 @@ class TestFetchData:
         assert len(captured["timestamps"]) == expected_count
         assert captured["timestamps"][0] == start
         assert captured["timestamps"][-1] == end
+
+
+# ---------------------------------------------------------------------------
+# async_calculate_from_cached_deps
+# ---------------------------------------------------------------------------
+
+def _make_dep_da(var_name: str) -> xr.DataArray:
+    """Minimal DataArray resembling what S3Interface.download returns (rioxarray uses 1-indexed bands)."""
+    return xr.DataArray(
+        np.ones((1, 3, 3), dtype="float32"),
+        dims=["band", "y", "x"],
+        coords={"band": [1], "y": [0.0, 1.0, 2.0], "x": [0.0, 1.0, 2.0]},
+        name=var_name,
+    )
+
+
+class TestAsyncCalculateFromCachedDeps:
+    def test_returns_none_when_dep_not_in_postgis(self):
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.return_value = False
+        s3 = MagicMock()
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        assert result is None
+        s3.download.assert_not_called()
+
+    def test_returns_none_when_only_one_dep_in_postgis(self):
+        postgis = MagicMock()
+        # UGRD present, VGRD missing
+        postgis.single_raster_data_exists.side_effect = [True, False]
+        s3 = MagicMock()
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        assert result is None
+        s3.download.assert_not_called()
+
+    def test_returns_none_when_s3_download_fails(self):
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.return_value = True
+        s3 = MagicMock()
+        s3.download.return_value = None  # S3 download fails
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        assert result is None
+
+    def test_returns_dataset_when_deps_cached(self):
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.return_value = True
+        s3 = MagicMock()
+        s3.download.side_effect = [
+            _make_dep_da("UGRD"),
+            _make_dep_da("VGRD"),
+        ]
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        assert result is not None
+        assert isinstance(result, xr.Dataset)
+        assert "WSPD" in result.data_vars
+
+    def test_wdir_returns_dataset_when_deps_cached(self):
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.return_value = True
+        s3 = MagicMock()
+        s3.download.side_effect = [
+            _make_dep_da("UGRD"),
+            _make_dep_da("VGRD"),
+        ]
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WDIR, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        assert result is not None
+        assert isinstance(result, xr.Dataset)
+        assert "WDIR" in result.data_vars
+
+    def test_postgis_checked_for_each_dep(self):
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.return_value = True
+        s3 = MagicMock()
+        s3.download.side_effect = [_make_dep_da("UGRD"), _make_dep_da("VGRD")]
+
+        asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+
+        # WSPD has 2 deps: UGRD and VGRD
+        assert postgis.single_raster_data_exists.call_count == 2
+
+
+# ---------------------------------------------------------------------------
+# pipeline_single_timestamp
+# ---------------------------------------------------------------------------
+
+class TestPipelineSingleTimestamp:
+    def _run(self, var, cached_ds=None, zarr_ds=None):
+        """Helper to run pipeline_single_timestamp with mocked internals."""
+        s3 = mock_s3()
+        postgis = mock_postgis()
+        semaphore = asyncio.Semaphore(1)
+
+        async def run():
+            with (
+                patch(
+                    "weather_api.hrrr.data.async_calculate_from_cached_deps",
+                    new_callable=AsyncMock,
+                    return_value=cached_ds,
+                ),
+                patch(
+                    "weather_api.hrrr.data.async_conus_var",
+                    new_callable=AsyncMock,
+                    return_value=zarr_ds,
+                ),
+                patch(
+                    "weather_api.hrrr.data.store_and_register_single_file",
+                    new_callable=AsyncMock,
+                    return_value=TS,
+                ),
+            ):
+                return await pipeline_single_timestamp(
+                    ts=TS, var=var, fs=MagicMock(), s3=s3, postgis=postgis,
+                    semaphore=semaphore,
+                )
+
+        return asyncio.run(run())
+
+    def test_uses_cached_deps_for_calculated_var(self):
+        cached_ds = minimal_ds(HRRRVar.UGRD)  # non-None dataset
+        with (
+            patch(
+                "weather_api.hrrr.data.async_calculate_from_cached_deps",
+                new_callable=AsyncMock,
+                return_value=cached_ds,
+            ) as mock_cached,
+            patch(
+                "weather_api.hrrr.data.async_conus_var",
+                new_callable=AsyncMock,
+                return_value=None,
+            ) as mock_zarr,
+            patch(
+                "weather_api.hrrr.data.store_and_register_single_file",
+                new_callable=AsyncMock,
+                return_value=TS,
+            ),
+        ):
+            semaphore = asyncio.Semaphore(1)
+            asyncio.run(pipeline_single_timestamp(
+                ts=TS, var=HRRRVar.WSPD, fs=MagicMock(),
+                s3=mock_s3(), postgis=mock_postgis(), semaphore=semaphore,
+            ))
+            mock_cached.assert_called_once()
+            mock_zarr.assert_not_called()
+
+    def test_falls_back_to_zarr_when_cached_deps_returns_none(self):
+        zarr_ds = minimal_ds(HRRRVar.UGRD)
+        with (
+            patch(
+                "weather_api.hrrr.data.async_calculate_from_cached_deps",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "weather_api.hrrr.data.async_conus_var",
+                new_callable=AsyncMock,
+                return_value=zarr_ds,
+            ) as mock_zarr,
+            patch(
+                "weather_api.hrrr.data.store_and_register_single_file",
+                new_callable=AsyncMock,
+                return_value=TS,
+            ),
+        ):
+            semaphore = asyncio.Semaphore(1)
+            asyncio.run(pipeline_single_timestamp(
+                ts=TS, var=HRRRVar.WSPD, fs=MagicMock(),
+                s3=mock_s3(), postgis=mock_postgis(), semaphore=semaphore,
+            ))
+            mock_zarr.assert_called_once()
+
+    def test_direct_var_skips_cached_dep_check(self):
+        with (
+            patch(
+                "weather_api.hrrr.data.async_calculate_from_cached_deps",
+                new_callable=AsyncMock,
+                return_value=None,
+            ) as mock_cached,
+            patch(
+                "weather_api.hrrr.data.async_conus_var",
+                new_callable=AsyncMock,
+                return_value=minimal_ds(HRRRVar.TMP),
+            ),
+            patch(
+                "weather_api.hrrr.data.store_and_register_single_file",
+                new_callable=AsyncMock,
+                return_value=TS,
+            ),
+        ):
+            semaphore = asyncio.Semaphore(1)
+            asyncio.run(pipeline_single_timestamp(
+                ts=TS, var=HRRRVar.TMP, fs=MagicMock(),
+                s3=mock_s3(), postgis=mock_postgis(), semaphore=semaphore,
+            ))
+            mock_cached.assert_not_called()
+
+    def test_returns_none_when_both_paths_fail(self):
+        with (
+            patch(
+                "weather_api.hrrr.data.async_calculate_from_cached_deps",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+            patch(
+                "weather_api.hrrr.data.async_conus_var",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            semaphore = asyncio.Semaphore(1)
+            result = asyncio.run(pipeline_single_timestamp(
+                ts=TS, var=HRRRVar.WSPD, fs=MagicMock(),
+                s3=mock_s3(), postgis=mock_postgis(), semaphore=semaphore,
+            ))
+            assert result is None
