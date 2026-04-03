@@ -84,7 +84,8 @@ default = { solve-group = "default" }
 test = { features = ["test"], solve-group = "default" }
 
 [tool.pixi.feature.test.tasks]
-test = "pytest" 
+test = "pytest"
+ok-to-push = "ruff format src/ && ruff check src/ && pytest"
 
 [tool.pixi.feature.test.dependencies]
 pytest = ">=8.4.0,<9"

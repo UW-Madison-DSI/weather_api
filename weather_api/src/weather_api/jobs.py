@@ -16,8 +16,10 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Literal
 
+import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from dask.distributed import Client
+from fastapi import Request
 
 from weather_api.api.engine import download_filename
 from weather_api.api.schema import BBoxRequest, PointRequest, StateRequest
@@ -29,6 +31,30 @@ from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.s3 import S3Interface
 
 logger = logging.getLogger(__name__)
+
+
+def build_job_response(job: BatchJob, http_request: Request) -> dict:
+    """Build the JSON body for a 202 Accepted or job status response."""
+    data: dict = {
+        "job_id": job.id,
+        "status": job.status,
+        "created_at": job.created_at.isoformat(),
+        "estimated_seconds": job.estimated_seconds,
+        "status_url": str(http_request.url_for("job_status", job_id=job.id)),
+        "download_url": str(http_request.url_for("job_result", job_id=job.id)),
+    }
+    if job.estimated_seconds:
+        data["estimated_ready_at"] = (
+            job.created_at + timedelta(seconds=job.estimated_seconds)
+        ).isoformat()
+    if job.started_at:
+        data["started_at"] = job.started_at.isoformat()
+    if job.completed_at:
+        data["completed_at"] = job.completed_at.isoformat()
+    if job.error_message:
+        data["error_message"] = job.error_message
+    return data
+
 
 # Semaphore limiting simultaneous running batch jobs. Lazy-initialised on first use
 # (must be created inside a running event loop).

@@ -4,6 +4,7 @@ import logging
 from io import BytesIO
 from typing import Any, Literal
 
+import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from dask.distributed import Client
 from fastapi import HTTPException

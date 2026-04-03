@@ -28,6 +28,43 @@ async def get_anon_async_fs():
     return fs
 
 
+async def async_calculate_from_cached_deps(
+    var: HRRRVar,
+    timestamp: datetime,
+    s3: S3Interface,
+    postgis: PostGISRasterInterface,
+) -> xr.Dataset | None:
+    """
+    If all dependencies of a calculated var are cached in PostGIS, download
+    them from private S3 and compute the derived variable. Returns None if
+    any dependency is missing (caller falls back to HRRRZarr).
+    """
+    dep_exists = await asyncio.gather(
+        *[
+            asyncio.to_thread(postgis.single_raster_data_exists, dep, timestamp)
+            for dep in var.dependent_vars
+        ]
+    )
+    if not all(dep_exists):
+        return None
+
+    dep_das = await asyncio.gather(
+        *[asyncio.to_thread(s3.download, dep, timestamp) for dep in var.dependent_vars]
+    )
+    if any(d is None for d in dep_das):
+        logger.warning(
+            f"dep found in PostGIS but S3 download failed for {var.value} at {timestamp}; falling back to HRRRZarr"
+        )
+        return None
+
+    dep_dses = []
+    for dep, da in zip(var.dependent_vars, dep_das, strict=False):
+        ds = da.sel(band=1).rename(dep.value).to_dataset()
+        dep_dses.append(ds)
+
+    return calculate(var=var, dependent_var_dses=dep_dses, timestamp=timestamp)
+
+
 async def async_conus_var(
     var: HRRRVar,
     timestamp: datetime,
@@ -181,10 +218,20 @@ async def pipeline_single_timestamp(
     perf_collector: RequestPerfCollector | None = None,
 ) -> datetime:
     async with semaphore:
-        async with async_timed_step(
-            perf_collector, "hrrrzarr_download", var=var.value, timestamp=str(ts)
-        ):
-            ds = await async_conus_var(var=var, timestamp=ts, fs=fs)
+        ds = None
+        if var.calculated:
+            async with async_timed_step(
+                perf_collector, "cached_dep_calculate", var=var.value, timestamp=str(ts)
+            ):
+                ds = await async_calculate_from_cached_deps(
+                    var=var, timestamp=ts, s3=s3, postgis=postgis
+                )
+
+        if ds is None:
+            async with async_timed_step(
+                perf_collector, "hrrrzarr_download", var=var.value, timestamp=str(ts)
+            ):
+                ds = await async_conus_var(var=var, timestamp=ts, fs=fs)
         if not ds:
             return None
 

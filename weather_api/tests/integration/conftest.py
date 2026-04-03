@@ -81,12 +81,12 @@ def app():
     _test_key_header = _APIKeyHeader(name="X-API-Key", auto_error=True)
 
     with (
-        patch("weather_api.main.get_new_or_existing_dask_client", return_value=MagicMock()),
-        patch("weather_api.main.PostGISRasterInterface", return_value=MagicMock()),
-        patch("weather_api.main.S3Interface", return_value=MagicMock()),
-        patch("weather_api.main.init_auth_db"),
-        patch("weather_api.main.count_missing_for_request", return_value=(False, 0)),
-        patch("weather_api.main.record_usage"),
+        patch("weather_api.dependencies.get_new_or_existing_dask_client", return_value=MagicMock()),
+        patch("weather_api.dependencies.PostGISRasterInterface", return_value=MagicMock()),
+        patch("weather_api.dependencies.S3Interface", return_value=MagicMock()),
+        patch("weather_api.lifespan.init_auth_db"),
+        patch("weather_api.api.routes.count_missing_for_request", return_value=(False, 0)),
+        patch("weather_api.api.routes.record_usage"),
     ):
         from weather_api.main import app as _app
         from weather_api.auth.security import verify_api_key
