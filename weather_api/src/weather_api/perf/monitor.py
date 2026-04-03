@@ -1,12 +1,13 @@
-import time
 import json
 import threading
-import pandas as pd
-from uuid import uuid4
-from pathlib import Path
-from datetime import datetime, timezone
+import time
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from contextlib import contextmanager, asynccontextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pandas as pd
 
 
 @dataclass
@@ -29,10 +30,12 @@ class RequestPerfCollector:
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @classmethod
-    def create(cls, shape_type: str = "", var: str = "", n_timestamps: int = 0) -> "RequestPerfCollector":
+    def create(
+        cls, shape_type: str = "", var: str = "", n_timestamps: int = 0
+    ) -> "RequestPerfCollector":
         return cls(
             request_id=uuid4().hex,
-            request_wall=datetime.now(timezone.utc).isoformat(),
+            request_wall=datetime.now(UTC).isoformat(),
             _t0=time.perf_counter(),
             shape_type=shape_type,
             var=var,
@@ -58,12 +61,14 @@ def timed_step(collector: RequestPerfCollector | None, step_name: str, **metadat
         yield
     finally:
         duration_ms = (time.perf_counter() - t_start) * 1000.0
-        collector.add_step(StepTiming(
-            step=step_name,
-            start_ms=start_ms,
-            duration_ms=duration_ms,
-            metadata=metadata,
-        ))
+        collector.add_step(
+            StepTiming(
+                step=step_name,
+                start_ms=start_ms,
+                duration_ms=duration_ms,
+                metadata=metadata,
+            )
+        )
 
 
 @asynccontextmanager
@@ -77,12 +82,14 @@ async def async_timed_step(collector: RequestPerfCollector | None, step_name: st
         yield
     finally:
         duration_ms = (time.perf_counter() - t_start) * 1000.0
-        collector.add_step(StepTiming(
-            step=step_name,
-            start_ms=start_ms,
-            duration_ms=duration_ms,
-            metadata=metadata,
-        ))
+        collector.add_step(
+            StepTiming(
+                step=step_name,
+                start_ms=start_ms,
+                duration_ms=duration_ms,
+                metadata=metadata,
+            )
+        )
 
 
 def flush_to_jsonl(collector: RequestPerfCollector, path: Path) -> None:

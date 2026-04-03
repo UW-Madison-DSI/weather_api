@@ -99,21 +99,45 @@ use key_manager_ui web front end to web front end users and their api keys.
 
 
 ## Contribute
+
+Contributions are welcome! Please follow the steps below to get set up.
+
 1. Install Pixi
     ```bash
     curl -fsSL https://pixi.sh/install.sh | bash
     ```
     see other [installation options](https://pixi.sh/latest/#installation)
 
-2. checkout repo
+2. Checkout repo
     ```bash
     git clone git@github.com:UW-Madison-DSI/weather_api.git
     ```
 
-3. install dev environment
+3. Install dev environment
     ```bash
     cd weather_api/weather_api
     pixi install
     ```
 
-4. make a pull request!
+4. Install the pre-commit hook
+    ```bash
+    pixi run pre-commit-install
+    ```
+    This installs a git hook that automatically runs ruff lint and format checks
+    before each commit, keeping code style consistent without extra effort.
+
+5. Make a pull request!
+
+### Linting and formatting
+
+The project uses [ruff](https://docs.astral.sh/ruff/) for linting and formatting.
+All commands are run from `weather_api/weather_api/`:
+
+```bash
+pixi run lint          # check for lint errors
+pixi run format        # auto-format code
+pixi run format-check  # check formatting without modifying files (used in CI)
+```
+
+Pull requests are checked by a GitHub Actions lint workflow that runs `lint` and
+`format-check`. Commits that fail either check will not be merged.

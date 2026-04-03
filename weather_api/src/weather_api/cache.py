@@ -1,15 +1,15 @@
-import os
-import time
 import asyncio
 import logging
-from dask.distributed import Client
+import os
+import time
 from datetime import datetime, timedelta
 
+from dask.distributed import Client
+
+from weather_api.hrrr.data import _should_store_indb, upload_missing_data_to_s3_and_db
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
-from weather_api.hrrr.data import upload_missing_data_to_s3_and_db, _should_store_indb
 from weather_api.s3 import S3Interface, full_s3_url, s3_object_name
-
 
 logger = logging.getLogger(__name__)
 

@@ -10,14 +10,13 @@ concurrently.
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from weather_api.hrrr.data import _should_store_indb
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.s3 import S3Interface, full_s3_url
-
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +39,7 @@ def parse_s3_key(key: str) -> tuple[HRRRVar, datetime] | None:
         month = int(datestr[4:6])
         day = int(datestr[6:8])
         hour = int(datestr[8:10])
-        return var, datetime(year, month, day, hour, tzinfo=timezone.utc)
+        return var, datetime(year, month, day, hour, tzinfo=UTC)
     except (ValueError, IndexError):
         return None
 
@@ -102,7 +101,7 @@ def restore_from_s3(
     )
 
     if dry_run:
-        for key, var, timepoint, in_db in work_items:
+        for key, _var, _timepoint, in_db in work_items:
             status = "registered_indb" if in_db else "registered_outdb"
             statuses[key] = status
             logger.info(f"[dry-run] would register {key} as {status}")

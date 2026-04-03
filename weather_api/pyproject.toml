@@ -1,6 +1,6 @@
 [project]
 authors = [{name = "Iain McConnell", email = "ilmcconnell@github.id"}]
-dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4", "sqlalchemy-utils>=0.42.1,<0.43"]
+dependencies = ["nest-asyncio", "psycopg[binary]>=3.2.9,<4", "sqlalchemy-utils>=0.42.1,<0.43", "pre-commit>=4.5.1,<5"]
 description = "Download HRRR data from AWS S3, reformat to GeoTIFF, index in PostGIS, serve via API endpoint"
 name = "weather_api"
 requires-python = ">= 3.13"
@@ -32,9 +32,14 @@ weather_api = { path = ".", editable = true }
 pyclean = "find . -not -path \"*.pixi/*\" \\( -type f -name '*.py[co]' -o -type d -name '__pycache__' \\) -delete"
 cache = "python -m weather_api.cache_cli"
 restore = "python -m weather_api.restore_cli"
+lint = "ruff check src/"
+format = "ruff format src/"
+lint-fix = "ruff check --fix src/"
+format-check = "ruff format --check src/"
+pre-commit-install = "pre-commit install"
 
 [tool.pixi.dependencies]
-ruff = ">=0.7.1,<0.8"
+ruff = ">=0.7.1,<1"
 pydantic = ">=2.9.2,<3"
 boto3 = "==1.35.53"
 botocore = "==1.35.53"
@@ -88,3 +93,26 @@ tenacity = ">=9.1.2,<10"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/integration", "tests/unit"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+]
+ignore = [
+    "E501",  # line too long (handled by formatter)
+    "B008",  # function call in default argument - FastAPI style
+]
+fixable = ["ALL"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

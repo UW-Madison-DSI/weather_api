@@ -1,21 +1,33 @@
 import os
-import psycopg
-from pydantic import BaseModel
-from sqlalchemy import select, func
-from sqlalchemy.orm import Session, joinedload
+from datetime import UTC, datetime, timedelta
 from typing import Literal
-from datetime import datetime, timezone, timedelta
-from fastapi import BackgroundTasks, FastAPI, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse, Response
 
-from weather_api.auth.models import APIKey, User, UserSession, RegistrationToken, PasswordResetToken, APIKeyUsageRecord, BatchJob
-from weather_api.jobs import _running_tasks
+import psycopg
+from fastapi import BackgroundTasks, Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse, Response
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+
 from weather_api.auth.database import get_auth_db
+from weather_api.auth.email import send_password_reset_email, send_registration_email
+from weather_api.auth.models import (
+    APIKey,
+    APIKeyUsageRecord,
+    BatchJob,
+    PasswordResetToken,
+    RegistrationToken,
+    User,
+    UserSession,
+)
 from weather_api.auth.password import hash_password, verify_password
 from weather_api.auth.security import (
-    get_current_user, admin_only, generate_api_key, generate_session_token
+    admin_only,
+    generate_api_key,
+    generate_session_token,
+    get_current_user,
 )
-from weather_api.auth.email import send_registration_email, send_password_reset_email
+from weather_api.jobs import _running_tasks
 
 STREAMLIT_URL: str = os.environ.get("STREAMLIT_URL", "http://localhost:8080")
 REGISTRATION_TOKEN_EXPIRY_HOURS: int = 24
@@ -56,43 +68,47 @@ class BulkUserIdsRequest(BaseModel):
     user_ids: list[int]
 
 
-key_admin_app = FastAPI(
-    title="Key Admin",
-    docs_url=None,
-    redoc_url=None
-)
+key_admin_app = FastAPI(title="Key Admin", docs_url=None, redoc_url=None)
 
 # --- AUTH ROUTES ---
 SESSION_DURATION_MINUTES: int = int(os.environ.get("SESSION_DURATION_MINUTES", 60))
 MINIMUM_PASSWORD_LENGTH: int = int(os.environ.get("MINIMUM_PASSWORD_LENGTH", 8))
+
 
 @key_admin_app.post("/register", response_model=StatusMessage)
 def register(
     background_tasks: BackgroundTasks,
     email: str = Form(...),
     password: str = Form(...),
-    db: Session = Depends(get_auth_db)
+    db: Session = Depends(get_auth_db),
 ) -> StatusMessage:
     """Request registration — sends a confirmation email with an activation link."""
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
     if len(password) < MINIMUM_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.",
+        )
 
     # Prevent duplicate pending requests
-    existing_token = db.query(RegistrationToken).filter(
-        RegistrationToken.email == email,
-        RegistrationToken.used == False,  # noqa: E712
-        RegistrationToken.expires > datetime.now(timezone.utc),
-    ).first()
+    existing_token = (
+        db.query(RegistrationToken)
+        .filter(
+            RegistrationToken.email == email,
+            RegistrationToken.used == False,  # noqa: E712
+            RegistrationToken.expires > datetime.now(UTC),
+        )
+        .first()
+    )
     if existing_token:
         raise HTTPException(
             status_code=400,
-            detail="A confirmation email has already been sent. Please check your inbox."
+            detail="A confirmation email has already been sent. Please check your inbox.",
         )
 
     token = generate_session_token()
-    expires = datetime.now(timezone.utc) + timedelta(hours=REGISTRATION_TOKEN_EXPIRY_HOURS)
+    expires = datetime.now(UTC) + timedelta(hours=REGISTRATION_TOKEN_EXPIRY_HOURS)
     reg_token = RegistrationToken(
         email=email,
         hashed_password=hash_password(password),
@@ -107,21 +123,18 @@ def register(
 
 
 @key_admin_app.get("/confirm-registration")
-def confirm_registration(
-    token: str,
-    db: Session = Depends(get_auth_db)
-) -> RedirectResponse:
+def confirm_registration(token: str, db: Session = Depends(get_auth_db)) -> RedirectResponse:
     """Activate a new user account via the emailed confirmation link."""
-    reg_token = db.query(RegistrationToken).filter(
-        RegistrationToken.token == token
-    ).first()
+    reg_token = db.query(RegistrationToken).filter(RegistrationToken.token == token).first()
 
     if not reg_token:
         raise HTTPException(status_code=400, detail="Invalid or expired confirmation link.")
     if reg_token.used:
         raise HTTPException(status_code=400, detail="This confirmation link has already been used.")
-    if reg_token.expires < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="This confirmation link has expired. Please register again.")
+    if reg_token.expires < datetime.now(UTC):
+        raise HTTPException(
+            status_code=400, detail="This confirmation link has expired. Please register again."
+        )
 
     # Create the user (guard against edge case where admin pre-created the account)
     if not db.query(User).filter(User.email == reg_token.email).first():
@@ -136,10 +149,10 @@ def confirm_registration(
 
 @key_admin_app.post("/login", response_model=StatusMessage)
 def login(
-    response: Response, 
-    email: str = Form(...), 
-    password: str = Form(...), 
-    db: Session = Depends(get_auth_db)
+    response: Response,
+    email: str = Form(...),
+    password: str = Form(...),
+    db: Session = Depends(get_auth_db),
 ) -> StatusMessage:
     """Log user in"""
     user = db.query(User).filter(User.email == email).first()
@@ -147,33 +160,18 @@ def login(
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     new_token = generate_session_token()
-    expiry = datetime.now(timezone.utc) + timedelta(minutes=SESSION_DURATION_MINUTES)
-    db_session = UserSession(
-        user_id=user.id, 
-        token=new_token, 
-        expires=expiry
-    )
+    expiry = datetime.now(UTC) + timedelta(minutes=SESSION_DURATION_MINUTES)
+    db_session = UserSession(user_id=user.id, token=new_token, expires=expiry)
     db.add(db_session)
     db.commit()
 
-    response.set_cookie(
-        key="session_token",
-        value=new_token,
-        httponly=True,
-        samesite="lax"
-    )
-    return StatusMessage(
-        status="success",
-        email=user.email,
-        is_admin=user.is_admin
-    )
+    response.set_cookie(key="session_token", value=new_token, httponly=True, samesite="lax")
+    return StatusMessage(status="success", email=user.email, is_admin=user.is_admin)
 
 
 @key_admin_app.get("/logout", response_model=StatusMessage)
 def logout(
-    request: Request, 
-    response: Response,
-    db: Session = Depends(get_auth_db)
+    request: Request, response: Response, db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
     """Log user out (delete session token from db, remove session_token from browser cookie)"""
     token = request.cookies.get("session_token")
@@ -183,10 +181,7 @@ def logout(
         db.commit()
 
     response.delete_cookie("session_token")
-    return StatusMessage(
-        status="success",
-        message="logged out"
-    )
+    return StatusMessage(status="success", message="logged out")
 
 
 @key_admin_app.post("/reset-password", response_model=StatusMessage)
@@ -195,63 +190,65 @@ def reset_password(
     current_password: str = Form(...),
     new_password: str = Form(...),
     user: User = Depends(get_current_user),
-    db: Session = Depends(get_auth_db)
+    db: Session = Depends(get_auth_db),
 ) -> StatusMessage:
     """
     Reset user password
     """
     # check old and new passwords
     if not verify_password(current_password, user.hashed_password):
-        raise HTTPException(
-            status_code=400, 
-            detail="Current password incorrect"
-        )
+        raise HTTPException(status_code=400, detail="Current password incorrect")
     if len(new_password) < MINIMUM_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
-    
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.",
+        )
+
     user.hashed_password = hash_password(new_password)
-    
-    # Invalidate all other sessions 
+
+    # Invalidate all other sessions
     current_token = request.cookies.get("session_token")
     db.query(UserSession).filter(
         UserSession.user_id == user.id,
-        UserSession.token != current_token  # Keep the current session active
+        UserSession.token != current_token,  # Keep the current session active
     ).delete()
-    
+
     db.commit()
-    
+
     return StatusMessage(
-        status="success",
-        message="Password updated successfully. All other devices logged out."
+        status="success", message="Password updated successfully. All other devices logged out."
     )
+
 
 @key_admin_app.post("/request-password-reset", response_model=StatusMessage)
 def request_password_reset(
-    background_tasks: BackgroundTasks,
-    email: str = Form(...),
-    db: Session = Depends(get_auth_db)
+    background_tasks: BackgroundTasks, email: str = Form(...), db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
     """Request a password reset link via email."""
     user = db.query(User).filter(User.email == email).first()
     # Always return the same message to avoid leaking whether an email is registered
     generic_response = StatusMessage(
         status="success",
-        message="If that email is registered, you'll receive a reset link shortly."
+        message="If that email is registered, you'll receive a reset link shortly.",
     )
     if not user:
         return generic_response
 
     # Prevent duplicate pending requests
-    existing_token = db.query(PasswordResetToken).filter(
-        PasswordResetToken.email == email,
-        PasswordResetToken.used == False,  # noqa: E712
-        PasswordResetToken.expires > datetime.now(timezone.utc),
-    ).first()
+    existing_token = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.email == email,
+            PasswordResetToken.used == False,  # noqa: E712
+            PasswordResetToken.expires > datetime.now(UTC),
+        )
+        .first()
+    )
     if existing_token:
         return generic_response
 
     token = generate_session_token()
-    expires = datetime.now(timezone.utc) + timedelta(hours=PASSWORD_RESET_TOKEN_EXPIRY_HOURS)
+    expires = datetime.now(UTC) + timedelta(hours=PASSWORD_RESET_TOKEN_EXPIRY_HOURS)
     reset_token = PasswordResetToken(email=email, token=token, expires=expires)
     db.add(reset_token)
     db.commit()
@@ -261,44 +258,42 @@ def request_password_reset(
 
 
 @key_admin_app.get("/confirm-password-reset")
-def confirm_password_reset(
-    token: str,
-    db: Session = Depends(get_auth_db)
-) -> RedirectResponse:
+def confirm_password_reset(token: str, db: Session = Depends(get_auth_db)) -> RedirectResponse:
     """Validate the reset token from the email link and redirect to the UI."""
-    reset_token = db.query(PasswordResetToken).filter(
-        PasswordResetToken.token == token
-    ).first()
+    reset_token = db.query(PasswordResetToken).filter(PasswordResetToken.token == token).first()
 
     if not reset_token:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
     if reset_token.used:
         raise HTTPException(status_code=400, detail="This reset link has already been used.")
-    if reset_token.expires < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+    if reset_token.expires < datetime.now(UTC):
+        raise HTTPException(
+            status_code=400, detail="This reset link has expired. Please request a new one."
+        )
 
     return RedirectResponse(url=f"{STREAMLIT_URL}?reset_token={token}", status_code=302)
 
 
 @key_admin_app.post("/complete-password-reset", response_model=StatusMessage)
 def complete_password_reset(
-    token: str = Form(...),
-    new_password: str = Form(...),
-    db: Session = Depends(get_auth_db)
+    token: str = Form(...), new_password: str = Form(...), db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
     """Set a new password using a valid reset token."""
-    reset_token = db.query(PasswordResetToken).filter(
-        PasswordResetToken.token == token
-    ).first()
+    reset_token = db.query(PasswordResetToken).filter(PasswordResetToken.token == token).first()
 
     if not reset_token:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
     if reset_token.used:
         raise HTTPException(status_code=400, detail="This reset link has already been used.")
-    if reset_token.expires < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+    if reset_token.expires < datetime.now(UTC):
+        raise HTTPException(
+            status_code=400, detail="This reset link has expired. Please request a new one."
+        )
     if len(new_password) < MINIMUM_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MINIMUM_PASSWORD_LENGTH} characters.",
+        )
 
     user = db.query(User).filter(User.email == reset_token.email).first()
     if not user:
@@ -317,19 +312,13 @@ def complete_password_reset(
 
 # --- DASHBOARDS ---
 
+
 @key_admin_app.get("/dashboard", response_model=DashboardMessage)
 def dashboard(
-    user: User = Depends(get_current_user), 
-    db: Session = Depends(get_auth_db)
+    user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)
 ) -> DashboardMessage:
     user_keys = db.query(APIKey).filter(APIKey.user_id == user.id).all()
-    user_keys = [
-        {
-            "key_hash": k.key_hash, 
-            "is_active": k.is_active
-        } 
-        for k in user_keys
-    ]
+    user_keys = [{"key_hash": k.key_hash, "is_active": k.is_active} for k in user_keys]
     if user.is_admin:
         return DashboardMessage(
             role="admin",
@@ -337,14 +326,16 @@ def dashboard(
             user_keys=user_keys,
             users=None,
         )
-    
+
     return DashboardMessage(
         role="user",
         email=user.email,
         user_keys=user_keys,
     )
 
+
 # --- ACTIONS ---
+
 
 @key_admin_app.get("/users")
 def list_users(
@@ -369,8 +360,7 @@ def list_users(
     if search:
         if search_type == "key_prefix":
             base_query = (
-                base_query
-                .join(APIKey, APIKey.user_id == User.id)
+                base_query.join(APIKey, APIKey.user_id == User.id)
                 .filter(APIKey.key_hash.like(f"{search}%"))
                 .distinct()
             )
@@ -379,13 +369,13 @@ def list_users(
 
     total = base_query.count()
     rows = (
-        base_query
-        .order_by(User.created.desc())
+        base_query.order_by(User.created.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
     import math
+
     return {
         "total": total,
         "page": page,
@@ -452,7 +442,7 @@ def bulk_delete_users(
         db.commit()
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Bulk deletion failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Bulk deletion failed: {str(e)}") from e
     return StatusMessage(status="success", message=f"{count} user(s) deleted.")
 
 
@@ -521,8 +511,7 @@ def delete_key(
 
 @key_admin_app.post("/keys/generate", response_model=StatusMessage)
 def create_key(
-    user: User = Depends(get_current_user), 
-    db: Session = Depends(get_auth_db)
+    user: User = Depends(get_current_user), db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
     """Create new API key for current user if key count wouldn't exceed user key_count_limit"""
     stmt = select(func.count()).select_from(APIKey).where(APIKey.user_id == user.id)
@@ -533,7 +522,7 @@ def create_key(
     if user.key_count_limit > user_api_key_count:
         plain, hashed = generate_api_key()
         new_key = APIKey(
-            user_id=user.id, 
+            user_id=user.id,
             key_hash=hashed,
             prefix="sk_",
             is_active=True,
@@ -548,16 +537,14 @@ def create_key(
             value=plain,
             key_hash=hashed,
         )
-    
+
     else:
         raise HTTPException(status_code=400, detail="user key count limit exceeded")
 
 
 @key_admin_app.post("/users/{user_id}/delete", response_model=StatusMessage)
 def delete_user(
-    user_id: int, 
-    admin: User = Depends(admin_only), 
-    db: Session = Depends(get_auth_db)
+    user_id: int, admin: User = Depends(admin_only), db: Session = Depends(get_auth_db)
 ) -> StatusMessage:
     """
     delete a user, admin only
@@ -565,7 +552,7 @@ def delete_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-        
+
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="Admins cannot delete themselves")
 
@@ -573,27 +560,24 @@ def delete_user(
     target_email = user.email
     target_id = user.id
 
-    # 3. Explicitly delete sessions first if you want to be extra safe 
+    # 3. Explicitly delete sessions first if you want to be extra safe
     # (though cascade="all, delete-orphan" handles this if the relationship is loaded)
     db.delete(user)
-    
+
     try:
         db.commit()
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Deletion failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Deletion failed: {str(e)}") from e
 
     return StatusMessage(
         status="success",
-        message=f"User id:{target_id} with email:{target_email} and all associated sessions deleted."
+        message=f"User id:{target_id} with email:{target_email} and all associated sessions deleted.",
     )
 
 
 @key_admin_app.get("/all-keys")
-def all_keys(
-    admin: User = Depends(admin_only),
-    db: Session = Depends(get_auth_db)
-) -> dict:
+def all_keys(admin: User = Depends(admin_only), db: Session = Depends(get_auth_db)) -> dict:
     """Return all API keys across all users with owner details. Admin only."""
     keys = db.query(APIKey).options(joinedload(APIKey.owner)).all()
     return {
@@ -622,7 +606,7 @@ def usage_summary(
     db: Session = Depends(get_auth_db),
 ) -> dict:
     """Top-10 API keys by usage. Last-7-day data always returned; lifetime data opt-in. Admin only."""
-    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    week_ago = datetime.now(UTC) - timedelta(days=7)
 
     week_sq = (
         db.query(
@@ -725,6 +709,7 @@ def usage_search(
 ) -> dict:
     """Paginated usage record search. Admin only."""
     import math
+
     query = (
         db.query(APIKeyUsageRecord, APIKey, User)
         .join(APIKey, APIKeyUsageRecord.api_key_id == APIKey.id)
@@ -746,8 +731,7 @@ def usage_search(
 
     total = query.count()
     rows = (
-        query
-        .order_by(APIKeyUsageRecord.timestamp.desc())
+        query.order_by(APIKeyUsageRecord.timestamp.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -793,7 +777,8 @@ def catalog_coverage(
                     where += " AND timepoint < %(end_date)s"
                     params["end_date"] = end_date
 
-                cur.execute(f"""
+                cur.execute(
+                    f"""
                     WITH ordered AS (
                         SELECT data_var, storage_type, timepoint,
                                LAG(timepoint) OVER (
@@ -825,10 +810,12 @@ def catalog_coverage(
                     FROM grps
                     GROUP BY data_var, storage_type, grp
                     ORDER BY data_var, storage_type, seg_start
-                """, params)
+                """,
+                    params,
+                )
                 rows = cur.fetchall()
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}")
+        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}") from e
 
     return {
         "segments": [
@@ -876,7 +863,7 @@ def catalog_stats(admin: User = Depends(admin_only)) -> dict:
                 cols = [d.name for d in cur.description]
                 by_variable = [
                     {
-                        **dict(zip(cols[:2], r[:2])),
+                        **dict(zip(cols[:2], r[:2], strict=False)),
                         "tile_count": r[2],
                         "oldest": r[3].isoformat() if r[3] else None,
                         "newest": r[4].isoformat() if r[4] else None,
@@ -884,12 +871,13 @@ def catalog_stats(admin: User = Depends(admin_only)) -> dict:
                     for r in cur.fetchall()
                 ]
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}")
+        raise HTTPException(status_code=503, detail=f"Could not query raster catalog: {e}") from e
 
     return {"summary": summary, "by_variable": by_variable}
 
 
 # ─── BATCH JOB ENDPOINTS ──────────────────────────────────────────────────────
+
 
 @key_admin_app.get("/batch-jobs/active")
 def batch_jobs_active(
@@ -905,27 +893,29 @@ def batch_jobs_active(
         .order_by(BatchJob.created_at.asc())
         .all()
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     jobs = []
     for job, prefix, email in rows:
         if job.started_at:
             wait_s = round((job.started_at - job.created_at).total_seconds())
         else:
             wait_s = round((now - job.created_at).total_seconds())
-        jobs.append({
-            "id": job.id,
-            "status": job.status,
-            "endpoint_type": job.endpoint_type,
-            "output_format": job.output_format,
-            "is_all_vars": job.is_all_vars,
-            "n_missing": job.n_missing,
-            "created_at": job.created_at.isoformat() if job.created_at else None,
-            "started_at": job.started_at.isoformat() if job.started_at else None,
-            "estimated_seconds": job.estimated_seconds,
-            "wait_so_far_seconds": wait_s,
-            "api_key_prefix": prefix,
-            "user_email": email,
-        })
+        jobs.append(
+            {
+                "id": job.id,
+                "status": job.status,
+                "endpoint_type": job.endpoint_type,
+                "output_format": job.output_format,
+                "is_all_vars": job.is_all_vars,
+                "n_missing": job.n_missing,
+                "created_at": job.created_at.isoformat() if job.created_at else None,
+                "started_at": job.started_at.isoformat() if job.started_at else None,
+                "estimated_seconds": job.estimated_seconds,
+                "wait_so_far_seconds": wait_s,
+                "api_key_prefix": prefix,
+                "user_email": email,
+            }
+        )
     return {"jobs": jobs, "total": len(jobs)}
 
 
@@ -938,10 +928,12 @@ def batch_jobs_stats(
 ) -> dict:
     """Aggregate batch job stats for a date range, split by is_all_vars."""
     try:
-        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
-        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=UTC)
+        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=UTC)
     except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid date format. Use YYYY-MM-DD.")
+        raise HTTPException(
+            status_code=422, detail="Invalid date format. Use YYYY-MM-DD."
+        ) from None
 
     base = [BatchJob.created_at >= start_dt, BatchJob.created_at < end_dt]
 
@@ -966,8 +958,12 @@ def batch_jobs_stats(
     proc_times = (
         db.query(
             BatchJob.is_all_vars,
-            func.avg(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label("avg"),
-            func.max(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label("max"),
+            func.avg(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label(
+                "avg"
+            ),
+            func.max(func.extract("epoch", BatchJob.completed_at - BatchJob.started_at)).label(
+                "max"
+            ),
         )
         .filter(
             *base,
@@ -1027,12 +1023,10 @@ def batch_jobs_stats(
             for r in proc_times
         ],
         "hours_fetched": [
-            {"is_all_vars": r.is_all_vars, "total_hours": _f(r.total)}
-            for r in hours_fetched
+            {"is_all_vars": r.is_all_vars, "total_hours": _f(r.total)} for r in hours_fetched
         ],
         "top_keys": [
-            {"email": r.email, "key_prefix": r.prefix, "job_count": r.job_count}
-            for r in top_keys
+            {"email": r.email, "key_prefix": r.prefix, "job_count": r.job_count} for r in top_keys
         ],
         "daily_counts": [
             {
@@ -1059,10 +1053,10 @@ def batch_jobs_history(
 ) -> dict:
     """Paginated batch job history with optional status and var-type filters."""
     try:
-        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=timezone.utc)
-        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc)
+        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=UTC)
+        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=UTC)
     except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid date format.")
+        raise HTTPException(status_code=422, detail="Invalid date format.") from None
 
     filters = [BatchJob.created_at >= start_dt, BatchJob.created_at < end_dt]
     if status:
@@ -1088,29 +1082,33 @@ def batch_jobs_history(
     for job, prefix, email in rows:
         wait_s = (
             round((job.started_at - job.created_at).total_seconds())
-            if job.started_at and job.created_at else None
+            if job.started_at and job.created_at
+            else None
         )
         proc_s = (
             round((job.completed_at - job.started_at).total_seconds())
-            if job.completed_at and job.started_at else None
+            if job.completed_at and job.started_at
+            else None
         )
-        jobs.append({
-            "id": job.id,
-            "status": job.status,
-            "endpoint_type": job.endpoint_type,
-            "output_format": job.output_format,
-            "is_all_vars": job.is_all_vars,
-            "n_missing": job.n_missing,
-            "created_at": job.created_at.isoformat() if job.created_at else None,
-            "started_at": job.started_at.isoformat() if job.started_at else None,
-            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
-            "wait_seconds": wait_s,
-            "processing_seconds": proc_s,
-            "estimated_seconds": job.estimated_seconds,
-            "error_message": job.error_message,
-            "api_key_prefix": prefix,
-            "user_email": email,
-        })
+        jobs.append(
+            {
+                "id": job.id,
+                "status": job.status,
+                "endpoint_type": job.endpoint_type,
+                "output_format": job.output_format,
+                "is_all_vars": job.is_all_vars,
+                "n_missing": job.n_missing,
+                "created_at": job.created_at.isoformat() if job.created_at else None,
+                "started_at": job.started_at.isoformat() if job.started_at else None,
+                "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+                "wait_seconds": wait_s,
+                "processing_seconds": proc_s,
+                "estimated_seconds": job.estimated_seconds,
+                "error_message": job.error_message,
+                "api_key_prefix": prefix,
+                "user_email": email,
+            }
+        )
 
     return {"jobs": jobs, "total": total, "pages": pages, "page": page}
 

@@ -1,21 +1,21 @@
-import os
-import boto3
 import asyncio
 import logging
-import botocore
+import os
 import traceback
-import rioxarray  # necessary for .rio.to_raster()
-import xarray as xr
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from datetime import datetime, timezone
-from dotenv import load_dotenv
+
+import boto3
+import botocore
+import rioxarray  # necessary for .rio.to_raster()
+import xarray as xr
 from botocore.config import Config as BotoCoreConfig
-from rasterio.io import MemoryFile
 from botocore.exceptions import ClientError
+from dotenv import load_dotenv
+from rasterio.io import MemoryFile
 
 from weather_api.hrrr.schema import HRRRVar
-
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -28,19 +28,21 @@ class S3Interface:
         s3_secret: str | None = None,
         s3_endpoint_url: str | None = None,
         s3_bucket_name: str | None = None,
-        geotiff_tile: int = 128
+        geotiff_tile: int = 128,
     ) -> None:
-        self.s3_client = s3_endpoint_client(s3_access_key=s3_access_key, s3_secret=s3_secret, s3_endpoint_url=s3_endpoint_url)
+        self.s3_client = s3_endpoint_client(
+            s3_access_key=s3_access_key, s3_secret=s3_secret, s3_endpoint_url=s3_endpoint_url
+        )
         if not s3_bucket_name:
             s3_bucket_name = os.environ.get("MYS3_BUCKET_NAME")
         self.bucket = s3_bucket_name
         self.geotiff_tile = geotiff_tile
 
     def upload(
-        self, 
-        ds: xr.Dataset, 
-        var: HRRRVar | None = None, 
-        timestamp: datetime | None = None, 
+        self,
+        ds: xr.Dataset,
+        var: HRRRVar | None = None,
+        timestamp: datetime | None = None,
         bucket_name: str | None = None,
         full_url: bool = True,
         for_postgis: bool = True,
@@ -53,24 +55,21 @@ class S3Interface:
             bucket_name = self.bucket
 
         return upload_dataset_to_s3(
-            ds=ds,  
+            ds=ds,
             s3_client=self.s3_client,
             var=var,
             timestamp=timestamp,
             bucket_name=bucket_name,
             full_url=full_url,
             for_postgis=for_postgis,
-            geotiff_tile=self.geotiff_tile
+            geotiff_tile=self.geotiff_tile,
         )
-    
+
     async def async_upload(self, **kwargs) -> str | None:
         return await asyncio.to_thread(self.upload, **kwargs)
-    
+
     def download(
-        self, 
-        var: HRRRVar, 
-        timestamp: datetime, 
-        bucket_name: str | None = None
+        self, var: HRRRVar, timestamp: datetime, bucket_name: str | None = None
     ) -> xr.DataArray | None:
         """
         fetch var at timestamp from s3 bucket
@@ -80,12 +79,9 @@ class S3Interface:
             bucket_name = self.bucket
 
         return file_from_s3(
-            var=var, 
-            timestamp=timestamp, 
-            s3_client=self.s3_client, 
-            bucket_name=bucket_name
+            var=var, timestamp=timestamp, s3_client=self.s3_client, bucket_name=bucket_name
         )
-    
+
     def list_objects(self, prefix: str = "", bucket_name: str | None = None) -> list[str]:
         """Return all object keys in the bucket, optionally filtered by prefix."""
         bucket = bucket_name or self.bucket
@@ -104,7 +100,7 @@ class S3Interface:
 def s3_endpoint_client(
     s3_access_key: str | None = None,
     s3_secret: str | None = None,
-    s3_endpoint_url : str | None = None,
+    s3_endpoint_url: str | None = None,
 ) -> botocore.client.BaseClient:
     """
     Get s3 client confirugred by environment varialbles AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_ENDPOINT_URL
@@ -118,33 +114,29 @@ def s3_endpoint_client(
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
-    )   
-    
+    )
+
     # handle the string "FALSE" / "False" explicitly
     use_virtual_host = os.environ.get("MYS3_VIRTUAL_HOSTING", "False").upper() == "TRUE"
-    
+
     # If virtual hosting is FALSE, we force 'path' style.
     s3_config = BotoCoreConfig(
-        s3={'addressing_style': 'virtual' if use_virtual_host else 'path'},
-        signature_version='s3v4' # Good practice for non-AWS S3
+        s3={"addressing_style": "virtual" if use_virtual_host else "path"},
+        signature_version="s3v4",  # Good practice for non-AWS S3
     )
 
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
     )
-    
-    return session.client(
-        "s3",
-        endpoint_url=s3_endpoint_url,
-        config=s3_config
-    )
+
+    return session.client("s3", endpoint_url=s3_endpoint_url, config=s3_config)
 
 
 def upload_dataset_to_s3(
-    ds: xr.Dataset,  
+    ds: xr.Dataset,
     s3_client: botocore.client.BaseClient,
-    var: HRRRVar | None = None, 
+    var: HRRRVar | None = None,
     timestamp: datetime | None = None,
     bucket_name: str | None = None,
     full_url: bool = True,
@@ -164,12 +156,19 @@ def upload_dataset_to_s3(
     if not var:
         var = HRRRVar(ds.attrs["hrrr_var"])
     if not timestamp:
-        year, month, day, hour = [
-            int(x) for x in 
-            (ds.attrs["hrrr_year"], ds.attrs["hrrr_month"], ds.attrs["hrrr_day"], ds.attrs["hrrr_hour"])
-        ]
-        logger.info(f"determining s3 timestamp from hrrr metadata: {year=}, {month=}, {day=}, {hour=}")
-        timestamp = datetime(year=year, month=month, day=day, hour=hour, tzinfo=timezone.utc)
+        year, month, day, hour = (
+            int(x)
+            for x in (
+                ds.attrs["hrrr_year"],
+                ds.attrs["hrrr_month"],
+                ds.attrs["hrrr_day"],
+                ds.attrs["hrrr_hour"],
+            )
+        )
+        logger.info(
+            f"determining s3 timestamp from hrrr metadata: {year=}, {month=}, {day=}, {hour=}"
+        )
+        timestamp = datetime(year=year, month=month, day=day, hour=hour, tzinfo=UTC)
     if not bucket_name:
         bucket_name = os.environ.get("MYS3_BUCKET_NAME")
 
@@ -179,13 +178,13 @@ def upload_dataset_to_s3(
     logger.info(f"uploading to s3: {var=} {timestamp=} {bucket_name=}")
     with BytesIO() as buffer:
         ds_raster.rio.to_raster(
-            buffer, 
+            buffer,
             driver="GTiff",
-            tiled=True,              # allow openin just a tile of data, not whole file
-            blockxsize=geotiff_tile, # Match PostGIS raster2pgsql tile (-t) size
+            tiled=True,  # allow openin just a tile of data, not whole file
+            blockxsize=geotiff_tile,  # Match PostGIS raster2pgsql tile (-t) size
             blockysize=geotiff_tile,
-            compress="LZW",          # Standard, lossless, and fast
-            predictor=3              # optimize compression for float32
+            compress="LZW",  # Standard, lossless, and fast
+            predictor=3,  # optimize compression for float32
         )
         buffer.seek(0)
         try:
@@ -196,15 +195,17 @@ def upload_dataset_to_s3(
                 return full_s3_url(object_name, for_postgis=for_postgis)
             else:
                 return object_name
-        
+
         except Exception as e:
-            logger.warning(f"s3 data upload failed for {timestamp} {var.value}: {e} {traceback.format_exc()}")
+            logger.warning(
+                f"s3 data upload failed for {timestamp} {var.value}: {e} {traceback.format_exc()}"
+            )
             return None
 
 
 def file_from_s3(
-    var: HRRRVar, 
-    timestamp: datetime, 
+    var: HRRRVar,
+    timestamp: datetime,
     s3_client: botocore.client.BaseClient,
     bucket_name: str | None = None,
 ) -> xr.DataArray | None:
@@ -219,7 +220,7 @@ def file_from_s3(
     except Exception as e:
         logger.critical(f"couldn't fetch {object_name} from UW S3: {e}")
         return None
-    
+
     try:
         with MemoryFile(response["Body"].read()) as memfile:
             with memfile.open() as dataset:
@@ -227,7 +228,6 @@ def file_from_s3(
         return da
     except Exception as e:
         logger.critical(f"couldn't extract data from S3 response: {response=} {e}")
-
 
 
 def s3_object_name(
@@ -247,7 +247,7 @@ def s3_object_name(
 
 
 def s3_object_name_from_filename(
-    filepath: Path, 
+    filepath: Path,
     timestamp: datetime | None = None,
     var: str | None = None,
 ) -> str:
@@ -275,11 +275,7 @@ def s3_object_name_from_filename(
     return f"{year}/{month:02d}/{day:02d}/{hour:02d}/{var}_{year}{month:02d}{day:02d}{hour:02d}.tif"
 
 
-def full_s3_url(
-    file_key: str, 
-    for_postgis: bool = False, 
-    s3_bucket_name: str | None = None
-) -> str:
+def full_s3_url(file_key: str, for_postgis: bool = False, s3_bucket_name: str | None = None) -> str:
     """
     Create full s3 path for object that can optionally be read by postGIS database in db container
     i.e. https://<s3_endpoint>/<bucket>/<key> or for postgis: /vsis3/<bucket>/<key>
@@ -293,19 +289,19 @@ def full_s3_url(
     endpoint_url = os.environ.get("MYS3_S3_ENDPOINT")
     if for_postgis:
         endpoint_url = "/vsis3"
-    
+
     else:
         endpoint_url = "https://" + endpoint_url
-    
+
     return endpoint_url + "/" + s3_bucket_name + "/" + file_key
 
 
-def upload_geotiff_path_to_s3( 
-    geotiff_filepath: Path, 
+def upload_geotiff_path_to_s3(
+    geotiff_filepath: Path,
     s3_client: botocore.client.BaseClient,
     geotiff_datetime: datetime | None = None,
     geotiff_var: str | None = None,
-    bucket_name: str | None = None
+    bucket_name: str | None = None,
 ) -> str | None:
     """
     geotiff_file_path: geotiff file to upload to s3 expect filename format: <var>_<year><month><day><hour>.tif
@@ -320,16 +316,12 @@ def upload_geotiff_path_to_s3(
         geotiff_filepath=geotiff_filepath,
         timestamp=geotiff_datetime,
         geotiff_var=geotiff_var,
-    )    
+    )
 
     try:
-        response = s3_client.upload_file(
-            str(geotiff_filepath.resolve()), 
-            bucket_name, 
-            object_name
-        )
+        s3_client.upload_file(str(geotiff_filepath.resolve()), bucket_name, object_name)
         return object_name
-    
+
     except ClientError as e:
         logger.error(e)
         return None
@@ -342,7 +334,9 @@ def sanitize_data_for_serialization(ds) -> xr.Dataset:
     """
     ds_raster = ds.copy()
     nonserializable_data_vars = ["forecast_reference_time", "forecast_period", "height", "pressure"]
-    nonserializable_and_present_data_vars = [data_var for data_var in ds.data_vars if data_var in nonserializable_data_vars]
+    nonserializable_and_present_data_vars = [
+        data_var for data_var in ds.data_vars if data_var in nonserializable_data_vars
+    ]
     for data_var in nonserializable_and_present_data_vars:
         try:
             ds_raster.attrs[data_var] = int(ds_raster[data_var].data)
@@ -351,4 +345,3 @@ def sanitize_data_for_serialization(ds) -> xr.Dataset:
             continue
 
     return ds_raster
-    

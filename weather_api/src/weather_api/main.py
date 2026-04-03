@@ -1,64 +1,76 @@
-import os
-import queue                                                                                                                                                                                                                 
 import asyncio
 import logging
+import os
+import queue
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
-from fastapi.security import APIKeyHeader
-from fastapi.responses import FileResponse, JSONResponse
-from typing import Annotated, Literal, Callable
+
 from fastapi import (
-    FastAPI, Query, Depends, APIRouter, Response, Request, BackgroundTasks, HTTPException
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
 )
-from logging.handlers import RotatingFileHandler, QueueHandler, QueueListener                                                                                                                                                
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.security import APIKeyHeader
 
-from weather_api.perf import monitor
-from weather_api.s3 import S3Interface
 from weather_api.api.engine import get_data
-from weather_api.postgis.interface import PostGISRasterInterface
-from weather_api.dask import get_new_or_existing_dask_client
-from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
-
-from pydantic import BaseModel as PydanticBaseModel
-
-from weather_api.cache import cache_range
+from weather_api.api.schema import BBoxRequest, JobResponse, PointRequest, StateRequest
 from weather_api.auth.database import init_auth_db
 from weather_api.auth.models import APIKey, BatchJob
-from weather_api.auth.security import verify_api_key
 from weather_api.auth.routes_admin import key_admin_app
+from weather_api.auth.security import verify_api_key
 from weather_api.auth.usage import record_usage
+from weather_api.cache import cache_range
+from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.jobs import (
     count_missing_for_request,
     create_batch_job,
     get_batch_job,
     run_batch_job,
 )
+from weather_api.perf import monitor
+from weather_api.postgis.interface import PostGISRasterInterface
+from weather_api.s3 import S3Interface
 
-LOG_PATH = Path(os.environ.get("LOG_PATH", "./logs"))                                                                                                                                                                        
-LOG_PATH.mkdir(exist_ok=True)                             
-log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))                                                                                                                                                                  
-                                                        
-log_formatter = logging.Formatter("%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s")                                                                                                           
-file_handler = RotatingFileHandler(filename=LOG_PATH / "weatherapi.log", maxBytes=1e8, backupCount=5)
-file_handler.setFormatter(log_formatter)                                                                                                                                                                                     
-stream_handler = logging.StreamHandler()                  
-stream_handler.setFormatter(log_formatter)                                                                                                                                                                                   
-                                                        
+LOG_PATH = Path(os.environ.get("LOG_PATH", "./logs"))
+LOG_PATH.mkdir(exist_ok=True)
+log_level = int(os.environ.get("LOG_LEVEL", logging.ERROR))
+
+log_formatter = logging.Formatter(
+    "%(asctime)s - %(name)s - [%(threadName)-12.12s] - %(levelname)s - %(message)s"
+)
+file_handler = RotatingFileHandler(
+    filename=LOG_PATH / "weatherapi.log", maxBytes=1e8, backupCount=5
+)
+file_handler.setFormatter(log_formatter)
+stream_handler = logging.StreamHandler()
+stream_handler.setFormatter(log_formatter)
+
 log_queue = queue.SimpleQueue()
 queue_listener = QueueListener(log_queue, file_handler, stream_handler, respect_handler_level=True)
-                                                                                                                                                                                               
-logging.root.setLevel(log_level)                                                                                                                                                                                             
-logging.root.addHandler(QueueHandler(log_queue))                                                                                                                                                                            
-logger = logging.getLogger(__name__)    
 
-logging.basicConfig(
-    level=log_level,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.root.setLevel(log_level)
+logging.root.addHandler(QueueHandler(log_queue))
+logger = logging.getLogger(__name__)
+
+logging.basicConfig(level=log_level, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
 
 _MAX_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "31"))
+
+
+dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
+postgis = PostGISRasterInterface()
+s3 = S3Interface()
+
 
 _ASYNC_202_DESCRIPTION = (
     "**Async batch job created.** "
@@ -69,23 +81,27 @@ _ASYNC_202_DESCRIPTION = (
 )
 
 
-class JobResponse(PydanticBaseModel):
-    """Returned with HTTP 202 when data must be fetched from the archive."""
-    job_id: str
-    status: str
-    created_at: str
-    estimated_seconds: int | None = None
-    estimated_ready_at: str | None = None
-    started_at: str | None = None
-    completed_at: str | None = None
-    status_url: str
-    download_url: str
-    error_message: str | None = None
-
-
-dask_client = get_new_or_existing_dask_client(threads_per_worker=1, memory_limit="2GB")
-postgis = PostGISRasterInterface()
-s3 = S3Interface()
+def _job_response(job: BatchJob, http_request: Request) -> dict:
+    """Build the JSON body for a 202 Accepted or job status response."""
+    data: dict = {
+        "job_id": job.id,
+        "status": job.status,
+        "created_at": job.created_at.isoformat(),
+        "estimated_seconds": job.estimated_seconds,
+        "status_url": str(http_request.url_for("job_status", job_id=job.id)),
+        "download_url": str(http_request.url_for("job_result", job_id=job.id)),
+    }
+    if job.estimated_seconds:
+        data["estimated_ready_at"] = (
+            job.created_at + timedelta(seconds=job.estimated_seconds)
+        ).isoformat()
+    if job.started_at:
+        data["started_at"] = job.started_at.isoformat()
+    if job.completed_at:
+        data["completed_at"] = job.completed_at.isoformat()
+    if job.error_message:
+        data["error_message"] = job.error_message
+    return data
 
 
 async def lifespan(app: FastAPI):
@@ -94,9 +110,11 @@ async def lifespan(app: FastAPI):
     init_auth_db()
 
     retention_months = int(os.environ.get("INDB_RETENTION_MONTHS", "0"))
+
     async def daily_rollover():
+        ONE_DAY_SECONDS = 86400
         while True:
-            await asyncio.sleep(86400)
+            await asyncio.sleep(ONE_DAY_SECONDS)
             if retention_months > 0:
                 await asyncio.to_thread(postgis.rollover_to_outdb, retention_months)
 
@@ -105,13 +123,15 @@ async def lifespan(app: FastAPI):
 
     async def hourly_cache_refresh():
         while True:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             next_hour = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
             wake_at = next_hour + timedelta(minutes=fetch_delay_minutes)
             await asyncio.sleep((wake_at - now).total_seconds())
             target = next_hour - timedelta(hours=1)
             lookback_start = target - timedelta(hours=lookback_hours - 1)
-            logger.info(f"hourly_cache_refresh: fetching {lookback_start.isoformat()} → {target.isoformat()} ({lookback_hours}h window)")
+            logger.info(
+                f"hourly_cache_refresh: fetching {lookback_start.isoformat()} → {target.isoformat()} ({lookback_hours}h window)"
+            )
             try:
                 await asyncio.to_thread(
                     cache_range,
@@ -199,11 +219,11 @@ async def perf_middleware(request: Request, call_next: Callable[[Request], Respo
     var = request.query_params.get("var", "")
     logger.info(f"begin processing {request.url=}")
     if "point" in request.url.path:
-            shape_type = "point"
+        shape_type = "point"
     elif "boundingbox" in request.url.path:
-            shape_type = "boundingbox"
+        shape_type = "boundingbox"
     elif "state" in request.url.path:
-            shape_type = "state"
+        shape_type = "state"
     else:
         shape_type = "other"
 
@@ -216,38 +236,15 @@ async def perf_middleware(request: Request, call_next: Callable[[Request], Respo
     try:
         response = await call_next(request)
     finally:
-        asyncio.create_task(asyncio.to_thread(monitor.flush_to_jsonl, collector, LOG_PATH / "perf_log.jsonl"))
+        asyncio.create_task(
+            asyncio.to_thread(monitor.flush_to_jsonl, collector, LOG_PATH / "perf_log.jsonl")
+        )
 
     return response
 
 
-def _job_response(job: BatchJob, http_request: Request) -> dict:
-    """Build the JSON body for a 202 Accepted or job status response."""
-    data: dict = {
-        "job_id": job.id,
-        "status": job.status,
-        "created_at": job.created_at.isoformat(),
-        "estimated_seconds": job.estimated_seconds,
-        "status_url": str(http_request.url_for("job_status", job_id=job.id)),
-        "download_url": str(http_request.url_for("job_result", job_id=job.id)),
-    }
-    if job.estimated_seconds:
-        data["estimated_ready_at"] = (
-            job.created_at + timedelta(seconds=job.estimated_seconds)
-        ).isoformat()
-    if job.started_at:
-        data["started_at"] = job.started_at.isoformat()
-    if job.completed_at:
-        data["completed_at"] = job.completed_at.isoformat()
-    if job.error_message:
-        data["error_message"] = job.error_message
-    return data
+protected_router = APIRouter(prefix="/api/v1/hrrr", dependencies=[Depends(verify_api_key)])
 
-
-protected_router = APIRouter(
-    prefix="/api/v1/hrrr",
-    dependencies=[Depends(verify_api_key)]
-)
 
 @protected_router.get(
     "/point/{output_format}/",
@@ -260,20 +257,24 @@ def point(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    f"""
+    """
     Fetch HRRR data for a defined point and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
+    and download from `download_url` once complete. Maximum time range by env var: MAX_TIME_RANGE_DAYS days
     (set `MAX_TIME_RANGE_DAYS` env var to change).
     """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
-        job = create_batch_job(request, output_format, "point", api_key_record.id, effective_n_missing)
-        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        job = create_batch_job(
+            request, output_format, "point", api_key_record.id, effective_n_missing
+        )
+        background_tasks.add_task(
+            run_batch_job, job.id, request, output_format, postgis, s3, dask_client
+        )
         return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
@@ -298,20 +299,24 @@ def boundingbox(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    f"""
+    """
     Fetch HRRR data for a specific bounding box and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
+    and download from `download_url` once complete. Maximum time range env var: MAX_TIME_RANGE_DAYS days
     (set `MAX_TIME_RANGE_DAYS` env var to change).
     """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
-        job = create_batch_job(request, output_format, "boundingbox", api_key_record.id, effective_n_missing)
-        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        job = create_batch_job(
+            request, output_format, "boundingbox", api_key_record.id, effective_n_missing
+        )
+        background_tasks.add_task(
+            run_batch_job, job.id, request, output_format, postgis, s3, dask_client
+        )
         return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
@@ -321,7 +326,9 @@ def boundingbox(
         dask_client=dask_client,
         perf_collector=http_request.state.perf,
     )
-    background_tasks.add_task(record_usage, api_key_record.id, "boundingbox", output_format, byte_count)
+    background_tasks.add_task(
+        record_usage, api_key_record.id, "boundingbox", output_format, byte_count
+    )
     return result
 
 
@@ -336,20 +343,24 @@ def state(
     background_tasks: BackgroundTasks,
     api_key_record: APIKey = Depends(verify_api_key),
 ) -> bytes | dict:
-    f"""
+    """
     Fetch HRRR data for a particular State and time-range in the contiguous US.
 
     Returns **200 OK** with inline data when all requested timestamps are cached in the database.
 
     Returns **202 Accepted** (see response schema below) when any timestamps are missing from
     the cache. A background job will fetch the data from the HRRRZarr archive. Poll `status_url`
-    and download from `download_url` once complete. Maximum time range: **{_MAX_RANGE_DAYS} days**
+    and download from `download_url` once complete. Maximum time range env var: MAX_TIME_RANGE_DAYS days
     (set `MAX_TIME_RANGE_DAYS` env var to change).
     """
     has_missing, effective_n_missing = count_missing_for_request(request, postgis)
     if has_missing:
-        job = create_batch_job(request, output_format, "state", api_key_record.id, effective_n_missing)
-        background_tasks.add_task(run_batch_job, job.id, request, output_format, postgis, s3, dask_client)
+        job = create_batch_job(
+            request, output_format, "state", api_key_record.id, effective_n_missing
+        )
+        background_tasks.add_task(
+            run_batch_job, job.id, request, output_format, postgis, s3, dask_client
+        )
         return JSONResponse(status_code=202, content=_job_response(job, http_request))
     result, byte_count = get_data(
         request=request,
@@ -405,14 +416,17 @@ def job_result(
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+
 app.include_router(protected_router)
+
 
 @app.get("/")
 def read_root():
     return {
         "status": "public access",
-        "message": "Welcome to the HRRR API. See /docs for documentation."
+        "message": "Welcome to the HRRR API. See /docs for documentation.",
     }
+
 
 @app.get("/health", include_in_schema=False)
 def health_check():
@@ -420,6 +434,7 @@ def health_check():
 
 
 app.mount("/admin", key_admin_app)
+
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():

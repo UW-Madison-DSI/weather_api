@@ -6,29 +6,27 @@ the pipeline runs as a FastAPI background task. The formatted result is stored i
 at jobs/{job_id}/{filename} and served via /api/v1/hrrr/jobs/{job_id}/result.
 """
 
-import os
-import json
-import uuid
-import logging
 import asyncio
 import concurrent.futures
-import rioxarray  # required for .rio.to_raster
-import xarray as xr
+import json
+import logging
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
-from datetime import datetime, timezone
 from typing import Literal
 
+import xarray as xr
 from dask.distributed import Client
 
+from weather_api.api.engine import download_filename
+from weather_api.api.schema import BBoxRequest, PointRequest, StateRequest
 from weather_api.auth.database import authdb_session
 from weather_api.auth.models import BatchJob
 from weather_api.hrrr.data import fetch_data
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.s3 import S3Interface
-from weather_api.api.engine import download_filename
-from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
-
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +50,8 @@ def _get_batch_semaphore() -> asyncio.Semaphore:
 
 # Fallback rate constants (seconds per effective missing timestamp) used when
 # no job history exists for that job type.
-_FALLBACK_RATE_SINGLE = 3   # ~30s per batch-of-10 (matches Semaphore(10) in upload pipeline)
-_FALLBACK_RATE_ALL = 3      # same wall-clock rate; parallelism already captured in effective_n_missing
+_FALLBACK_RATE_SINGLE = 3  # ~30s per batch-of-10 (matches Semaphore(10) in upload pipeline)
+_FALLBACK_RATE_ALL = 3  # same wall-clock rate; parallelism already captured in effective_n_missing
 _MIN_ESTIMATE_SECONDS = 30
 
 
@@ -70,15 +68,12 @@ def count_missing_for_request(
     - ALL: max(missing_per_var) because all vars run concurrently in a
       ThreadPoolExecutor, so wall-clock time is dominated by the slowest var.
     """
-    from datetime import timedelta
     total_hours = int((request.timestamp_end - request.timestamp).total_seconds() / 3600)
     timestamps = [request.timestamp + timedelta(hours=h) for h in range(total_hours + 1)]
 
     if request.var == HRRRVar.ALL:
         vars_to_check = [v for v in HRRRVar if v != HRRRVar.ALL]
-        missing_counts = [
-            len(postgis.get_missing_timestamps(v, timestamps)) for v in vars_to_check
-        ]
+        missing_counts = [len(postgis.get_missing_timestamps(v, timestamps)) for v in vars_to_check]
         has_missing = any(c > 0 for c in missing_counts)
         effective = max(missing_counts) if missing_counts else 0
     else:
@@ -100,7 +95,7 @@ def estimate_job_seconds(effective_n_missing: int, is_all_vars: bool, db) -> int
     """
     fallback = _FALLBACK_RATE_ALL if is_all_vars else _FALLBACK_RATE_SINGLE
 
-    # 1. Derive avg processing rate from recent completed jobs of this type.
+    # Derive avg processing rate from recent completed jobs of this type.
     recent = (
         db.query(BatchJob)
         .filter(
@@ -115,15 +110,12 @@ def estimate_job_seconds(effective_n_missing: int, is_all_vars: bool, db) -> int
         .all()
     )
     if recent:
-        rates = [
-            (j.completed_at - j.started_at).total_seconds() / j.n_missing
-            for j in recent
-        ]
+        rates = [(j.completed_at - j.started_at).total_seconds() / j.n_missing for j in recent]
         avg_rate = sum(rates) / len(rates)
     else:
         avg_rate = fallback
 
-    # 2. Sum effective_n_missing across queued/running jobs of the same type.
+    # Sum effective_n_missing across queued/running jobs of the same type.
     active = (
         db.query(BatchJob)
         .filter(
@@ -135,7 +127,7 @@ def estimate_job_seconds(effective_n_missing: int, is_all_vars: bool, db) -> int
     )
     queued_missing = sum(j.n_missing for j in active)
 
-    # 3. Conservative total (assumes serial execution within each job type).
+    # Conservative total (assumes serial execution within each job type).
     return max(_MIN_ESTIMATE_SECONDS, int((queued_missing + effective_n_missing) * avg_rate))
 
 
@@ -303,9 +295,11 @@ async def run_batch_job(
             if current and current.status == "cancelled":
                 logger.info(f"batch job {job_id} was cancelled while pending — skipping")
                 return
-            _update_job(job_id, status="processing", started_at=datetime.now(timezone.utc))
+            _update_job(job_id, status="processing", started_at=datetime.now(UTC))
             try:
-                result_da = await asyncio.to_thread(_fetch_da_for_job, request, postgis, s3, dask_client)
+                result_da = await asyncio.to_thread(
+                    _fetch_da_for_job, request, postgis, s3, dask_client
+                )
 
                 if result_da is None:
                     _update_job(
@@ -323,7 +317,7 @@ async def run_batch_job(
                 _update_job(
                     job_id,
                     status="complete",
-                    completed_at=datetime.now(timezone.utc),
+                    completed_at=datetime.now(UTC),
                     result_s3_key=key,
                 )
                 logger.info(f"batch job {job_id} complete: {key}")

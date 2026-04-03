@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
-from typing import Optional
-from pydantic import BaseModel, AnyUrl
+
+from pydantic import AnyUrl, BaseModel
 
 
 class Config(BaseModel):
@@ -13,9 +13,9 @@ class Config(BaseModel):
     epsg_definitions_csv_path: Path
 
 
-def load_config(config_json_path: Optional[Path] = None) -> Config:
+def load_config(config_json_path: Path | None = None) -> Config:
     if not config_json_path:
         config_json_path = "./api_config.json"
-    with open(config_json_path, 'r') as f:
+    with open(config_json_path) as f:
         config_dict = json.load(f)
     return Config(**config_dict)
