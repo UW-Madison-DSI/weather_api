@@ -1,20 +1,20 @@
-import os
 import hashlib
 import logging
-from typing import Generator
-from sqlalchemy.orm import sessionmaker, Session
-from sqlalchemy import create_engine, Engine, select
-from sqlalchemy_utils import database_exists, create_database
+import os
+from collections.abc import Generator
 
+from sqlalchemy import Engine, create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy_utils import create_database, database_exists
+
+from weather_api.auth.models import APIKey, Base, User
 from weather_api.auth.password import hash_password
-from weather_api.auth.models import Base, User, APIKey
-
 
 logger = logging.getLogger(__name__)
 
 
 def db_url() -> str:
-    authdb_user = os.environ.get("POSTGRES_USER") 
+    authdb_user = os.environ.get("POSTGRES_USER")
     authdb_password = os.environ.get("POSTGRES_PASSWORD")
     authdb_name = os.environ.get("AUTHDB_NAME")
     return f"postgresql+psycopg://{authdb_user}:{authdb_password}@postgis:5432/{authdb_name}"
@@ -73,7 +73,7 @@ def init_auth_db(engine: Engine | None = None) -> None:
 
     # Create tables if they don't exist
     Base.metadata.create_all(bind=engine)
-    
+
     # Seed Admin
     session = authdb_session(engine=engine)
     with session() as sesh:
@@ -83,9 +83,7 @@ def init_auth_db(engine: Engine | None = None) -> None:
             raise ValueError("Must define API_ADMIN_USER_EMAIL and API_ADMIN_UI_PASSWORD in .env")
         if not sesh.query(User).filter_by(email=admin_email).first():
             admin_user = User(
-                email=admin_email,
-                hashed_password=hash_password(admin_pass),
-                is_admin=True
+                email=admin_email, hashed_password=hash_password(admin_pass), is_admin=True
             )
             sesh.add(admin_user)
             sesh.commit()
@@ -93,7 +91,7 @@ def init_auth_db(engine: Engine | None = None) -> None:
     admin_api_key = os.environ.get("API_ADMIN_KEY")
     if not admin_api_key:
         raise ValueError("Must define API_ADMIN_KEY .env")
-    
+
     with session() as sesh:
         stmt = select(User).where(User.email == admin_email)
         admin_from_db = sesh.execute(stmt).scalar_one()

@@ -1,8 +1,7 @@
 import os
 import smtplib
-from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-
+from email.mime.text import MIMEText
 
 SMTP_HOST: str = os.environ.get("SMTP_HOST", "")
 SMTP_PORT: int = int(os.environ.get("SMTP_PORT", 25))

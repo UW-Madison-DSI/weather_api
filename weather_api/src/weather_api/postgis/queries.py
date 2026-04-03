@@ -1,9 +1,8 @@
 from psycopg import sql
 
-
 # use SELECT DISTINCT ON (r.timepoint) to manage tiling - only use one tile if multiple returned.
 # query will return tuple of floats - one result per timepoint
-point_query = sql.SQL("""    
+point_query = sql.SQL("""
     WITH transformed_point AS (
         SELECT ST_Transform(
             ST_SetSRID(ST_MakePoint(%(point_x)s, %(point_y)s), %(input_projection_epsg)s),
@@ -51,7 +50,7 @@ bbox_query = sql.SQL("""
 
 
 # """
-# Build PostGIS SQL query to return state data from public.conus_raster_catalog 
+# Build PostGIS SQL query to return state data from public.conus_raster_catalog
 # one result per timepoint
 # query will return geotiff bytes
 # e.g.

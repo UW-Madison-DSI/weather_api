@@ -18,15 +18,14 @@ Via pixi (local dev):
     pixi run restore --dry-run
 """
 
+import argparse
+import logging
 import os
 import sys
-import logging
-import argparse
 
 from weather_api.postgis.interface import PostGISRasterInterface
 from weather_api.restore import restore_from_s3
 from weather_api.s3 import S3Interface
-
 
 logging.basicConfig(
     level=logging.INFO,

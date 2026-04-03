@@ -11,18 +11,16 @@ Via pixi (local dev):
     pixi run cache --start 2025-07-01T00 --end 2025-07-31T23
 """
 
-
+import argparse
+import logging
 import os
 import sys
-import logging
-import argparse
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 
 from weather_api.cache import cache_range
 from weather_api.dask import get_new_or_existing_dask_client
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
-
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,12 +38,11 @@ def parse_timestamp(value: str) -> datetime:
     """
     for fmt in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
         try:
-            return datetime.strptime(value, fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(value, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
     raise argparse.ArgumentTypeError(
-        f"Cannot parse timestamp '{value}'. "
-        "Expected format: YYYY-MM-DDTHH, e.g. 2025-07-01T00"
+        f"Cannot parse timestamp '{value}'. " "Expected format: YYYY-MM-DDTHH, e.g. 2025-07-01T00"
     )
 
 
@@ -94,7 +91,7 @@ def main() -> None:
         default=int(os.environ.get("INDB_RETENTION_MONTHS", "0")),
         metavar="N",
         help="Timepoints within N months of now are registered as in-DB tiles. "
-             "Defaults to INDB_RETENTION_MONTHS env var (0 = all out-DB)",
+        "Defaults to INDB_RETENTION_MONTHS env var (0 = all out-DB)",
     )
     parser.add_argument(
         "--max-retries",
@@ -102,7 +99,7 @@ def main() -> None:
         default=3,
         metavar="N",
         help="Download+register attempts per var before marking a timestamp as "
-             "not_in_archive (default: 3)",
+        "not_in_archive (default: 3)",
     )
     parser.add_argument(
         "--postgres-host",
@@ -142,7 +139,8 @@ def main() -> None:
         print_report(report, timestamps)
 
         n_failed = sum(
-            1 for var_results in report.values()
+            1
+            for var_results in report.values()
             for s in var_results.values()
             if s == "not_in_archive"
         )

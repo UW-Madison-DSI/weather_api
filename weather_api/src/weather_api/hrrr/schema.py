@@ -100,7 +100,9 @@ CALCULATED_VAR_DEPENDENT_VARS = {
 }
 
 
-type HRRRLevel = Literal["surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"]
+type HRRRLevel = Literal[
+    "surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"
+]
 
 
 class HRRRVar(StrEnum):
@@ -123,11 +125,11 @@ class HRRRVar(StrEnum):
         :return: level of the variable
         """
         return VALID_HRRR_LEVELS.get(self.value, None)
-    
+
     @property
     def units(self) -> str:
         return VALID_HRRR_UNITS.get(self.value, None)
-    
+
     @property
     def long_name(self) -> str:
         return HRRR_LONG_NAMES.get(self.value, None)
@@ -139,7 +141,7 @@ class HRRRVar(StrEnum):
         :return: True if the variable is calculated, False otherwise
         """
         return self.value in CALCULATED_VAR_DEPENDENT_VARS
-    
+
     @property
     def dependent_vars(self) -> list[HRRRVar]:
         """
@@ -149,7 +151,7 @@ class HRRRVar(StrEnum):
         if self.calculated:
             return [HRRRVar(var) for var in CALCULATED_VAR_DEPENDENT_VARS[self.value]]
         return [self.value]
-        
+
     @property
     def s3_root(self) -> str:
         """
@@ -157,7 +159,7 @@ class HRRRVar(StrEnum):
         :return: S3 root path
         """
         if self.value in ["TSOIL", "SOILW"]:
-            return f"s3://hrrrzarr/prs/"
-        
+            return "s3://hrrrzarr/prs/"
+
         else:
-            return f"s3://hrrrzarr/sfc/"
+            return "s3://hrrrzarr/sfc/"

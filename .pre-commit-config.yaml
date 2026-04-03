@@ -1,0 +1,9 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.4  # keep in sync with ruff in weather_api/pyproject.toml
+    hooks:
+      - id: ruff         # lint with auto-fix
+        args: [--fix]
+        files: ^weather_api/src/
+      - id: ruff-format  # format
+        files: ^weather_api/src/

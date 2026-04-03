@@ -1,13 +1,13 @@
 import json
+from pathlib import Path
+
 import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from pathlib import Path
-import matplotlib.pyplot as plt
 from scipy.stats import gaussian_kde
 
 from weather_api.perf.monitor import RequestPerfCollector, StepTiming, load_perf_log
-
 
 matplotlib.use("Agg")
 
@@ -102,7 +102,7 @@ def plot_perf_log_summary(
         case pd.DataFrame():
             df = data
         case _:
-            raise ValueError(f"data must be a Path or Dataframe") 
+            raise ValueError("data must be a Path or Dataframe")
 
     if df.empty:
         raise ValueError("No records found in perf log")
@@ -144,7 +144,7 @@ def plot_perf_log_detailed(
         case pd.DataFrame():
             df = data
         case _:
-            raise ValueError(f"data must be a Path or Dataframe") 
+            raise ValueError("data must be a Path or Dataframe")
 
     if df.empty:
         raise ValueError("No records found in perf log")
@@ -157,13 +157,13 @@ def plot_perf_log_detailed(
     data_by_step = [df[df["step"] == s]["duration_ms"].dropna().to_numpy() for s in step_names]
 
     # Layout constants (all in x-axis data units)
-    GROUP_SPACING = 1.5   # distance between adjacent group centres
-    BOX_OFFSET    = -0.45 # box centre relative to group centre
-    BOX_WIDTH     = 0.22
-    KDE_OFFSET    = -0.05 # KDE left edge relative to group centre
+    GROUP_SPACING = 1.5  # distance between adjacent group centres
+    BOX_OFFSET = -0.45  # box centre relative to group centre
+    BOX_WIDTH = 0.22
+    KDE_OFFSET = -0.05  # KDE left edge relative to group centre
     KDE_MAX_WIDTH = 0.28  # rightward extent of KDE at its widest
-    JIT_OFFSET    =  0.40 # jitter strip centre relative to group centre
-    JIT_SPREAD    =  0.07 # ±x spread for jitter
+    JIT_OFFSET = 0.40  # jitter strip centre relative to group centre
+    JIT_SPREAD = 0.07  # ±x spread for jitter
 
     centers = [(i + 1) * GROUP_SPACING for i in range(n)]
     box_positions = [c + BOX_OFFSET for c in centers]
@@ -185,7 +185,7 @@ def plot_perf_log_detailed(
 
     colors = list(_STEP_COLORS.values())
 
-    for i, (center, vals) in enumerate(zip(centers, data_by_step)):
+    for i, (center, vals) in enumerate(zip(centers, data_by_step, strict=False)):
         if len(vals) < 2:
             continue
 
