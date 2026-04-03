@@ -4,7 +4,7 @@ import asyncio
 import logging
 import botocore
 import traceback
-import rioxarray  # necessary for .rio.to_raster()
+import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from io import BytesIO
 from pathlib import Path

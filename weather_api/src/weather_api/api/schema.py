@@ -13,6 +13,21 @@ from pydantic import BaseModel, Field, model_validator, BeforeValidator, WithJso
 from weather_api.hrrr.schema import HRRRVar, CONUSState
 
 
+class JobResponse(BaseModel):
+    """Returned with HTTP 202 when data must be fetched from the archive."""
+
+    job_id: str
+    status: str
+    created_at: str
+    estimated_seconds: int | None = None
+    estimated_ready_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    status_url: str
+    download_url: str
+    error_message: str | None = None
+
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 

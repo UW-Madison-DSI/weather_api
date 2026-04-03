@@ -1,7 +1,7 @@
 import json
 import logging
 import concurrent.futures
-import rioxarray  # required for .rio.to_raster GeoTIFF support
+import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from io import BytesIO
 from typing import Literal, Any
