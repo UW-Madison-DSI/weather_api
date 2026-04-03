@@ -425,6 +425,19 @@ class TestAsyncCalculateFromCachedDeps:
         assert isinstance(result, xr.Dataset)
         assert "WDIR" in result.data_vars
 
+    def test_returns_none_on_unexpected_exception(self):
+        """Any unexpected exception inside the function returns None (HRRRZarr fallback)."""
+        postgis = MagicMock()
+        postgis.single_raster_data_exists.side_effect = RuntimeError("DB exploded")
+        s3 = MagicMock()
+
+        result = asyncio.run(
+            async_calculate_from_cached_deps(
+                var=HRRRVar.WSPD, timestamp=TS, s3=s3, postgis=postgis
+            )
+        )
+        assert result is None
+
     def test_postgis_checked_for_each_dep(self):
         postgis = MagicMock()
         postgis.single_raster_data_exists.return_value = True

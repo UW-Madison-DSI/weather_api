@@ -39,30 +39,37 @@ async def async_calculate_from_cached_deps(
     them from private S3 and compute the derived variable. Returns None if
     any dependency is missing (caller falls back to HRRRZarr).
     """
-    dep_exists = await asyncio.gather(
-        *[
-            asyncio.to_thread(postgis.single_raster_data_exists, dep, timestamp)
-            for dep in var.dependent_vars
-        ]
-    )
-    if not all(dep_exists):
-        return None
+    try:
+        dep_exists = await asyncio.gather(
+            *[
+                asyncio.to_thread(postgis.single_raster_data_exists, dep, timestamp)
+                for dep in var.dependent_vars
+            ]
+        )
+        if not all(dep_exists):
+            return None
 
-    dep_das = await asyncio.gather(
-        *[asyncio.to_thread(s3.download, dep, timestamp) for dep in var.dependent_vars]
-    )
-    if any(d is None for d in dep_das):
+        dep_das = await asyncio.gather(
+            *[asyncio.to_thread(s3.download, dep, timestamp) for dep in var.dependent_vars]
+        )
+        if any(d is None for d in dep_das):
+            logger.warning(
+                f"dep found in PostGIS but S3 download failed for {var.value} at {timestamp}; falling back to HRRRZarr"
+            )
+            return None
+
+        dep_dses = []
+        for dep, da in zip(var.dependent_vars, dep_das, strict=False):
+            ds = da.sel(band=1).rename(dep.value).to_dataset()
+            dep_dses.append(ds)
+
+        return calculate(var=var, dependent_var_dses=dep_dses, timestamp=timestamp)
+
+    except Exception as e:
         logger.warning(
-            f"dep found in PostGIS but S3 download failed for {var.value} at {timestamp}; falling back to HRRRZarr"
+            f"cached_dep_calculate failed for {var.value} at {timestamp}: {e}; falling back to HRRRZarr"
         )
         return None
-
-    dep_dses = []
-    for dep, da in zip(var.dependent_vars, dep_das, strict=False):
-        ds = da.sel(band=1).rename(dep.value).to_dataset()
-        dep_dses.append(ds)
-
-    return calculate(var=var, dependent_var_dses=dep_dses, timestamp=timestamp)
 
 
 async def async_conus_var(
