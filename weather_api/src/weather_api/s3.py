@@ -8,7 +8,7 @@ from pathlib import Path
 
 import boto3
 import botocore
-import rioxarray  # necessary for .rio.to_raster()
+import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from botocore.config import Config as BotoCoreConfig
 from botocore.exceptions import ClientError
