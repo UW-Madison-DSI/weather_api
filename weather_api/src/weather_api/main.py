@@ -3,7 +3,7 @@ import queue
 import asyncio
 import logging
 from pathlib import Path
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from fastapi.security import APIKeyHeader
 from fastapi.responses import FileResponse, JSONResponse
@@ -22,6 +22,7 @@ from weather_api.api.schema import PointRequest, BBoxRequest, StateRequest
 
 from pydantic import BaseModel as PydanticBaseModel
 
+from weather_api.cache import cache_range
 from weather_api.auth.database import init_auth_db
 from weather_api.auth.models import APIKey, BatchJob
 from weather_api.auth.security import verify_api_key
@@ -99,9 +100,35 @@ async def lifespan(app: FastAPI):
             if retention_months > 0:
                 await asyncio.to_thread(postgis.rollover_to_outdb, retention_months)
 
+    fetch_delay_minutes = int(os.environ.get("HRRR_FETCH_DELAY_MINUTES", "10"))
+    lookback_hours = int(os.environ.get("HRRR_LOOKBACK_HOURS", "3"))
+
+    async def hourly_cache_refresh():
+        while True:
+            now = datetime.now(timezone.utc)
+            next_hour = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+            wake_at = next_hour + timedelta(minutes=fetch_delay_minutes)
+            await asyncio.sleep((wake_at - now).total_seconds())
+            target = next_hour - timedelta(hours=1)
+            lookback_start = target - timedelta(hours=lookback_hours - 1)
+            logger.info(f"hourly_cache_refresh: fetching {lookback_start.isoformat()} → {target.isoformat()} ({lookback_hours}h window)")
+            try:
+                await asyncio.to_thread(
+                    cache_range,
+                    start=lookback_start,
+                    end=target,
+                    postgis=postgis,
+                    dask_client=dask_client,
+                    retention_months=retention_months,
+                )
+            except Exception as e:
+                logger.error(f"hourly_cache_refresh: {target.isoformat()} failed: {e}")
+
     rollover_task = asyncio.create_task(daily_rollover())
+    hourly_task = asyncio.create_task(hourly_cache_refresh())
     yield
     rollover_task.cancel()
+    hourly_task.cancel()
     queue_listener.stop()
     dask_client.close()
 
