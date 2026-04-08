@@ -61,6 +61,7 @@ def wind_speed_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
     hrrr_var = "WSPD"
     wind_speed_da = (
         wind_speed(u.UGRD, v.VGRD)
+        .astype("float32")
         .rename(hrrr_var)
         .assign_attrs(
             {
@@ -69,7 +70,7 @@ def wind_speed_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
             }
         )
     )
-    wind_speed_ds = xr.merge([u, wind_speed_da]).drop_vars(["UGRD"])
+    wind_speed_ds = wind_speed_da.to_dataset()
     wind_speed_ds = sanitize_data_for_serialization(wind_speed_ds)
     wind_speed_ds = wind_speed_ds.assign_attrs(wind_speed_ds.attrs | {"hrrr_var": hrrr_var})
     return wind_speed_ds
@@ -80,6 +81,7 @@ def wind_direction_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
     hrrr_var = "WDIR"
     wind_direction_da = (
         wind_direction(u.UGRD, v.VGRD)
+        .astype("float32")
         .rename(hrrr_var)
         .assign_attrs(
             {
@@ -88,7 +90,7 @@ def wind_direction_from_ds(u: xr.Dataset, v: xr.Dataset) -> xr.Dataset:
             }
         )
     )
-    wind_direction_ds = xr.merge([u, wind_direction_da]).drop_vars(["UGRD"])
+    wind_direction_ds = wind_direction_da.to_dataset()
     wind_direction_ds = sanitize_data_for_serialization(wind_direction_ds)
     wind_direction_ds = wind_direction_ds.assign_attrs(
         wind_direction_ds.attrs | {"hrrr_var": hrrr_var}
@@ -121,6 +123,10 @@ def calculate(
         v = [x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
         da = wind_speed_from_ds(u=u, v=v)
         da.attrs = da.attrs | hrrr_attrs
+        for dep_ds in dependent_var_dses:
+            if "time" in dep_ds.coords:
+                da = da.assign_coords(time=dep_ds.coords["time"])
+                break
         return da
 
     elif var.value == "WDIR":
@@ -128,6 +134,10 @@ def calculate(
         v = [x for x in dependent_var_dses if "VGRD" in list(x.data_vars)][0]
         da = wind_direction_from_ds(u=u, v=v)
         da.attrs = da.attrs | hrrr_attrs
+        for dep_ds in dependent_var_dses:
+            if "time" in dep_ds.coords:
+                da = da.assign_coords(time=dep_ds.coords["time"])
+                break
         return da
 
     else:

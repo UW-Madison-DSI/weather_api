@@ -122,6 +122,18 @@ class TestWindDirectionArray:
 # wind_speed_from_ds / wind_direction_from_ds
 # ---------------------------------------------------------------------------
 
+def make_wind_ds_with_extra_var(u_data, v_data):
+    """Simulate HRRRZarr Dataset that has UGRD + extra latitude variable."""
+    u_arr = np.asarray(u_data)
+    nrows, ncols = u_arr.shape
+    coords = {"y": list(range(nrows)), "x": list(range(ncols))}
+    u_da = xr.DataArray(u_arr, dims=["y", "x"], name="UGRD", coords=coords)
+    v_da = xr.DataArray(np.asarray(v_data), dims=["y", "x"], name="VGRD", coords=coords)
+    lat_da = xr.DataArray(np.ones_like(u_arr), dims=["y", "x"], name="latitude", coords=coords)
+    u_ds = xr.merge([u_da.to_dataset(), lat_da.to_dataset()])
+    return u_ds, v_da.to_dataset()
+
+
 class TestWindSpeedFromDs:
     def setup_method(self):
         u_data = np.array([[3.0, 0.0], [5.0, 0.0]])
@@ -148,14 +160,20 @@ class TestWindSpeedFromDs:
         expected = np.array([[5.0, 5.0]])
         np.testing.assert_array_almost_equal(result["WSPD"].values, expected)
 
-    def test_ds_attrs_preserved(self):
-        self.u_ds.attrs = {"hrrr_year": "2024", "custom": "value"}
-        result = wind_speed_from_ds(self.u_ds, self.v_ds)
-        assert result.attrs.get("custom") == "value"
-
     def test_hrrr_var_attr_set_to_wspd(self):
         result = wind_speed_from_ds(self.u_ds, self.v_ds)
         assert result.attrs.get("hrrr_var") == "WSPD"
+
+    def test_output_has_exactly_one_data_var(self):
+        result = wind_speed_from_ds(self.u_ds, self.v_ds)
+        assert len(result.data_vars) == 1
+
+    def test_extra_vars_in_u_do_not_bleed_through(self):
+        u_ds, v_ds = make_wind_ds_with_extra_var(
+            np.array([[3.0, 0.0]]), np.array([[4.0, 5.0]])
+        )
+        result = wind_speed_from_ds(u_ds, v_ds)
+        assert list(result.data_vars) == ["WSPD"]
 
 
 class TestWindDirectionFromDs:
@@ -180,6 +198,17 @@ class TestWindDirectionFromDs:
         result = wind_direction_from_ds(self.u_ds, self.v_ds)
         assert result.attrs.get("hrrr_var") == "WDIR"
 
+    def test_output_has_exactly_one_data_var(self):
+        result = wind_direction_from_ds(self.u_ds, self.v_ds)
+        assert len(result.data_vars) == 1
+
+    def test_extra_vars_in_u_do_not_bleed_through(self):
+        u_ds, v_ds = make_wind_ds_with_extra_var(
+            np.array([[1.0, 0.0]]), np.array([[0.0, -1.0]])
+        )
+        result = wind_direction_from_ds(u_ds, v_ds)
+        assert list(result.data_vars) == ["WDIR"]
+
     def test_direction_values_correct(self):
         # u=1, v=0 → wind from west → 270°
         # u=0, v=-1 → wind from north → 0°
@@ -203,6 +232,7 @@ class TestCalculate:
         if v_data is None:
             v_data = np.array([[4.0, 5.0]])
         u_ds, v_ds = make_wind_ds(u_data, v_data)
+        u_ds = u_ds.assign_coords(time=np.datetime64(TS, "ns"))
         return [u_ds, v_ds]
 
     def test_calculate_wspd(self):
@@ -246,3 +276,62 @@ class TestCalculate:
         # Both WSPD and WDIR are implemented; no NotImplementedError expected
         calculate(var=HRRRVar.WSPD, dependent_var_dses=list(deps), timestamp=ts)
         calculate(var=HRRRVar.WDIR, dependent_var_dses=list(deps), timestamp=ts)
+
+
+# ---------------------------------------------------------------------------
+# TestAllVarsOutputStructure
+# ---------------------------------------------------------------------------
+
+TS = datetime(2024, 6, 1, 12, tzinfo=timezone.utc)
+REQUIRED_ATTRS = ("hrrr_var", "hrrr_year", "hrrr_month", "hrrr_day", "hrrr_hour")
+
+
+def make_direct_var_ds(var: HRRRVar) -> xr.Dataset:
+    """Simulate the Dataset structure that async_conus_hrrr_zarr_var returns for a direct variable."""
+    data = np.ones((3, 3), dtype="float32")
+    da = xr.DataArray(data, dims=["y", "x"], name=var.value, coords={"y": [0, 1, 2], "x": [0, 1, 2]})
+    da = da.assign_coords(time=np.datetime64(TS, "ns"))
+    return da.to_dataset().assign_attrs({
+        "hrrr_var": var.value,
+        "hrrr_year": str(TS.year),
+        "hrrr_month": f"{TS.month:02d}",
+        "hrrr_day": f"{TS.day:02d}",
+        "hrrr_hour": f"{TS.hour:02d}",
+    })
+
+
+class TestAllVarsOutputStructure:
+    """Calculated var Datasets must be structurally identical to direct var Datasets."""
+
+    @pytest.mark.parametrize("var", [v for v in HRRRVar if v.calculated])
+    def test_calculated_dataset_structure_matches_direct_var(self, var):
+        # u_ds deliberately includes an extra 'latitude' variable to simulate
+        # HRRRZarr parent group data bleeding in via the old xr.merge path.
+        u_data = np.ones((3, 3), dtype="float32")
+        coords = {"y": [0, 1, 2], "x": [0, 1, 2]}
+        u_da = xr.DataArray(u_data, dims=["y", "x"], name="UGRD", coords=coords)
+        u_da = u_da.assign_coords(time=np.datetime64(TS, "ns"))
+        lat_da = xr.DataArray(u_data, dims=["y", "x"], name="latitude", coords=coords)
+        u_ds = xr.merge([u_da.to_dataset(), lat_da.to_dataset()])
+        v_ds = xr.DataArray(u_data, dims=["y", "x"], name="VGRD", coords=coords).to_dataset()
+
+        direct_ds = make_direct_var_ds(var)
+        calculated_ds = calculate(var=var, dependent_var_dses=[u_ds, v_ds], timestamp=TS)
+
+        # Same number of data vars (exactly 1)
+        assert len(calculated_ds.data_vars) == len(direct_ds.data_vars) == 1
+
+        # Correct var name in output
+        assert var.value in calculated_ds.data_vars
+
+        # Same spatial dims
+        direct_var_name = list(direct_ds.data_vars)[0]
+        assert set(calculated_ds[var.value].dims) == set(direct_ds[direct_var_name].dims)
+
+        # All required HRRR attrs present and correct
+        for attr in REQUIRED_ATTRS:
+            assert attr in calculated_ds.attrs, f"missing attr: {attr}"
+        assert calculated_ds.attrs["hrrr_var"] == var.value
+
+        # time coordinate must be propagated from dependencies
+        assert "time" in calculated_ds.coords, "calculated var must carry time coordinate"
