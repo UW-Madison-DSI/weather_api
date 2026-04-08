@@ -183,7 +183,7 @@ def upload_dataset_to_s3(
             tiled=True,  # allow openin just a tile of data, not whole file
             blockxsize=geotiff_tile,  # Match PostGIS raster2pgsql tile (-t) size
             blockysize=geotiff_tile,
-            compress="LZW",  # Standard, lossless, and fast
+            compress="DEFLATE",  # best for float32 horizontal differencing (predictor=3)
             predictor=3,  # optimize compression for float32
         )
         buffer.seek(0)
