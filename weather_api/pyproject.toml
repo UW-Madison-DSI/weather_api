@@ -21,9 +21,9 @@ include = ["src/weather_api", "pyproject.toml", "pixi.lock", "README.md", "LICEN
 packages = ["src/weather_api"]
 
 
-[tool.pixi.project]
+[tool.pixi.workspace]
 channels = ["conda-forge"]
-platforms = ["osx-64", "linux-64"]
+platforms = ["osx-64", "linux-64", "osx-arm64", "linux-aarch64"]
 
 [tool.pixi.pypi-dependencies]
 weather_api = { path = ".", editable = true }
@@ -72,11 +72,21 @@ fastapi = ">=0.115.12,<0.116"
 datashader = ">=0.18.1,<0.19"
 xesmf = ">=0.8.10,<0.9"
 tenacity = ">=9.1.2,<10"
-postgis = ">=3.5.1,<4"
 pip = ">=25.2,<26"
 sqlalchemy = ">=2.0.46,<3"
 bcrypt = ">=5.0.0,<6"
 matplotlib = ">=3.9.0,<4"
+
+# postgis is not available on conda-forge for linux-aarch64;
+# the Docker image installs it via apt instead (provides raster2pgsql)
+[tool.pixi.target.osx-64.dependencies]
+postgis = ">=3.5.1,<4"
+
+[tool.pixi.target.osx-arm64.dependencies]
+postgis = ">=3.5.1,<4"
+
+[tool.pixi.target.linux-64.dependencies]
+postgis = ">=3.5.1,<4"
 
 
 [tool.pixi.environments]

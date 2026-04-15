@@ -8,7 +8,7 @@ COPY pyproject.toml pixi.lock ./
 # create package skeleton to satisfy "editable = true" requirement
 RUN mkdir -p src/key_manager_ui && touch src/key_manager_ui/__init__.py
 
-# 3. Install dependencies
+# install dependencies
 RUN pixi install
 
 # Stage 2: Application

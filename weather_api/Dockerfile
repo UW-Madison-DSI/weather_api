@@ -8,7 +8,7 @@ COPY pyproject.toml pixi.lock ./
 # create package skeleton to satisfy "editable = true" requirement
 RUN mkdir -p src/weather_api && touch src/weather_api/__init__.py
 
-# 3. Install dependencies
+# install dependencies
 RUN pixi install --frozen
 
 # Stage 2: Application
@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     libssl-dev \
     tzdata \
+    postgis \
  && update-ca-certificates && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -11,7 +11,7 @@ requires = ["hatchling"]
 
 [tool.pixi.workspace]
 channels = ["conda-forge"]
-platforms = ["osx-64", "linux-64"]
+platforms = ["osx-64", "linux-64", "osx-arm64", "linux-aarch64"]
 
 [tool.pixi.pypi-dependencies]
 key_manager_ui = { path = ".", editable = true }
