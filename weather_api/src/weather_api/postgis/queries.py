@@ -1,3 +1,5 @@
+"""Parameterized PostGIS SQL templates for point, bounding-box, and state queries."""
+
 from psycopg import sql
 
 # use SELECT DISTINCT ON (r.timepoint) to manage tiling - only use one tile if multiple returned.

@@ -1,3 +1,5 @@
+"""Request orchestration and output formatting (JSON / NetCDF / GeoTIFF) for data endpoints."""
+
 import concurrent.futures
 import json
 import logging

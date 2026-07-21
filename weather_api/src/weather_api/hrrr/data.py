@@ -1,3 +1,7 @@
+"""Async fetch of HRRR variables from the public HRRRZarr archive, and the
+download → S3 → PostGIS caching pipeline. ``fetch_data`` is the sync entry point.
+"""
+
 import asyncio
 import logging
 import os

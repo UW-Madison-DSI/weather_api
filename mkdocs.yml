@@ -1,0 +1,79 @@
+site_name: weather_api documentation
+site_description: HRRR weather-data API — handoff documentation
+docs_dir: docs
+repo_url: https://github.com/UW-Madison-DSI/weather_api
+edit_uri: ""
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - scheme: default
+      primary: indigo
+
+# The code-API reference is generated from docstrings + type hints via
+# mkdocstrings. Install the doc toolchain before building, e.g.:
+#   pip install mkdocs-material "mkdocstrings[python]"
+# or add to the pixi env:
+#   pixi add --pypi mkdocs-material "mkdocstrings[python]"
+# then:  mkdocs serve   (or mkdocs build)
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [weather_api/src]
+          options:
+            docstring_style: google
+            show_source: true
+            show_root_heading: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Handoff (read first): HANDOFF.md
+  - Documentation plan: DOCUMENTATION_PLAN.md
+  - Getting started:
+      - Quickstart: getting-started/quickstart.md
+      - Obtaining API keys: getting-started/obtaining-api-keys.md
+  - End user:
+      - API reference: end-user/api-reference.md
+      - Capabilities & limits: end-user/capabilities-and-limits.md
+      - Web UI guide: end-user/web-ui-guide.md
+      - Glossary: end-user/glossary.md
+  - Developer:
+      - Architecture overview: developer/architecture-overview.md
+      - Codebase map: developer/codebase-map.md
+      - Local dev setup: developer/local-dev-setup.md
+      - Database schema: developer/database-schema.md
+      - Caching subsystem: developer/caching-subsystem.md
+      - Deployment guide: developer/deployment-guide.md
+      - Testing: developer/testing.md
+      - Contributing: developer/contributing.md
+  - Operations:
+      - Runbook: operations/runbook.md
+  - Code API reference:
+      - Overview: reference/code-api/index.md
+      - Application & config: reference/code-api/application.md
+      - API layer: reference/code-api/api.md
+      - HRRR data core: reference/code-api/hrrr.md
+      - Storage (S3 & PostGIS): reference/code-api/storage.md
+      - Jobs & caching: reference/code-api/jobs-caching.md
+      - Auth: reference/code-api/auth.md

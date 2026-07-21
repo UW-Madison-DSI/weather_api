@@ -1,3 +1,7 @@
+"""PostGIS raster-catalog gateway: register (in-DB/out-DB), query (point/bbox/state),
+roll over, and maintain the ``conus_raster_catalog`` table.
+"""
+
 import logging
 import os
 import shutil

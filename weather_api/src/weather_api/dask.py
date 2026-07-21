@@ -1,3 +1,5 @@
+"""Connect to an existing Dask scheduler, or create a local cluster if none is running."""
+
 import logging
 
 from dask.distributed import Client, LocalCluster, TimeoutError

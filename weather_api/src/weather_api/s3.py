@@ -1,3 +1,5 @@
+"""Private-bucket S3 client plus GeoTIFF (de)serialization and S3 key/URL helpers."""
+
 import asyncio
 import logging
 import os

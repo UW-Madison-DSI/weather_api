@@ -1,3 +1,5 @@
+"""HRRR variable and CONUS-state enums plus per-variable metadata (units, level, S3 root, dependencies)."""
+
 from __future__ import annotations
 
 from enum import StrEnum

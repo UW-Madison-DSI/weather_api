@@ -1,3 +1,5 @@
+"""Queue-based logging configuration: a rotating file handler plus stderr."""
+
 import logging
 import os
 import queue

@@ -1,143 +1,117 @@
 # Weather API
-API providing a point, boundingbox, state and time-range interface to [HRRRZarr](https://mesowest.utah.edu/html/hrrr/) data. 
 
-Main Features:
-1. Get (time series) HRRR data for your area of interest with a single API call.
-2. Automatically project into the coordinate reference system (CRS) you're using
-3. Automatically calculate WSPD (wind speed, m/s) and WDIR (wind direction, degrees) derived variables.
+A FastAPI service that serves [HRRR](https://rapidrefresh.noaa.gov/hrrr/)
+(High-Resolution Rapid Refresh) weather-model data for the contiguous US via a
+**point**, **bounding-box**, **state**, and **time-range** HTTP interface.
+Built at the UW-Madison Data Science Institute.
 
+**What it does**
+1. Get a (time-series) slice of HRRR data for your area of interest in one
+   authenticated API call.
+2. Automatically reproject results into the coordinate reference system (EPSG)
+   you're working in.
+3. Automatically derive `WSPD` (wind speed) and `WDIR` (wind direction) from the
+   raw `UGRD`/`VGRD` wind components.
 
-# Deploy Weather API
-1. clone repo:
-    ```bash
-    git clone git@github.com:UW-Madison-DSI/weather_api.git
-    cd weather_api
-    ```
-2. Configure app with environment variables by editing `example.env` and saving as `.env` in repo root.
-    |name|value|
-    |---|---|
-    |POSTGRES_USER| postGIS user name|
-    |POSTGRES_PASSWORD| postGIS password|
-    |POSTGRES_DB| postGIS database name|
-    |LOCAL_DATABASE_FOLDER| where to create postGIS DB default: ./pgdata/db|
-    |SHAPEFILE_URL| shapefile to use for CONUS states, default: https://www2.census.gov/geo/tiger/GENZ2018/shp/cb_2018_us_state_500k.zip|
-    |AWS_ACCESS_KEY_ID| s3 storage key id|
-    |AWS_SECRET_ACCESS_KEY| s3 storage secret|
-    |AWS_S3_ENDPOINT| s3 endpoint, don't incldue protocol like https://, it's assumed e.g. my.s3.storage.com|
-    |AWS_DEFAULT_REGION| should match first beginnging of endpoint url e.g. "my"|
-    |AWS_VIRTUAL_HOSTING| if using non AWS hosted S3 set to FALSE|
-    |S3_BUCKET_NAME| bucketname to use in s3, default: weatherapi|
-    |LOG_LEVEL| level of logging in api app i.e. python logging levels, int 0-50|
-    |
+Under the hood it is a **caching proxy**: data is fetched once from the public
+HRRRZarr S3 archive, stored as GeoTIFFs in a private S3 bucket, indexed in
+PostGIS, and served on subsequent requests. Requests for already-cached data
+return **200** with inline data; requests that need a fetch return **202** with a
+job you poll and then download.
 
-3. launch API with docker compose
-    ```
-    docker compose up
-    ```
-    NB: assumes you're on a server with traefik configured. If running locally use `docker compose -f docker-compose-local.yml up`
+---
 
-    confirm API is running by pointing a browser at [http://localhost/](http://localhost/)
+## Documentation
 
+Full documentation lives in [`docs/`](docs/). Start here:
 
-4. Cache data
-    1. Fire and forget inside the running API container
-    ```bash 
-    docker exec -d weather_api_interface pixi run python -m weather_api.cache_cli \
-        --start 2025-07-01T00 \
-        --end   2025-08-01T00
-    ```
+| If you want to… | Read |
+|---|---|
+| **Inherit / maintain this project** | [`docs/HANDOFF.md`](docs/HANDOFF.md) ⭐ |
+| Stand up a local instance & make your first call | [`docs/getting-started/quickstart.md`](docs/getting-started/quickstart.md) |
+| Get and use an API key | [`docs/getting-started/obtaining-api-keys.md`](docs/getting-started/obtaining-api-keys.md) |
+| Call the API (endpoints, params, examples, errors) | [`docs/end-user/api-reference.md`](docs/end-user/api-reference.md) |
+| Know the coverage, limits, and failure modes | [`docs/end-user/capabilities-and-limits.md`](docs/end-user/capabilities-and-limits.md) |
+| Administer users & keys (admin UI) | [`docs/end-user/web-ui-guide.md`](docs/end-user/web-ui-guide.md) |
+| Understand the architecture | [`docs/developer/architecture-overview.md`](docs/developer/architecture-overview.md) |
+| Find your way around the code | [`docs/developer/codebase-map.md`](docs/developer/codebase-map.md) |
+| Deploy it | [`docs/developer/deployment-guide.md`](docs/developer/deployment-guide.md) |
+| Operate it (caching, backups, incidents) | [`docs/operations/runbook.md`](docs/operations/runbook.md) |
+| Look up unfamiliar terms (HRRR, Zarr, CRS…) | [`docs/end-user/glossary.md`](docs/end-user/glossary.md) |
 
-    2. Check progress (job is running detached)
-    docker logs -f weather_api_interface
+---
 
-    3. With in-DB storage for the hot window
-    ```bash 
-    docker exec -d weather_api_interface pixi run python -m weather_api.cache_cli \
-        --start 2025-07-01T00 \
-        --end   2025-08-01T00
-        --in-db
-    ```
+## Quick start (local)
 
-    4. Local dev via pixi (blocks, shows output)
-    pixi run cache -- --start 2025-07-01T00 --end 2025-07-31T23
+Requires Docker. See [the full quickstart](docs/getting-started/quickstart.md)
+for detail, including how to obtain an API key.
 
-## View running API docs
-open [http://localhost/docs](http://localhost/docs) in your broswer. 
+```bash
+git clone git@github.com:UW-Madison-DSI/weather_api.git
+cd weather_api
+cp example.env .env        # then fill in credentials — see the deployment guide
+docker compose -f docker-compose-local.yml up
+```
 
-## Make API requests
-Try it out via docs (note Authorize button for providing api-key)
+- API docs (Swagger UI): <http://localhost/docs>
+- Key Manager admin UI: <http://localhost:8080>
+
+Make a request (cached data → `200` with inline JSON; uncached → `202` + job):
 
 ```python
 import requests
 
-url = "http://localhost/api/v1/hrrr/point/json/"
-
-# The API Key goes in the headers
-headers = {
-    "X-API-Key": "your-valid-api-key-here"
-}
-
-# The PointRequest fields go in the params (query strings)
-params = {
-    "var": "TMP",
-    "timestamp": "2026-01-20T12:00:00",
-    "lat": 43.07,
-    "lon": -89.4,
-    "epsg": 4326
-}
-
-response = requests.get(url, headers=headers, params=params)
-
-if response.status_code == 200:
-    print(response.json())
-else:
-    print(f"Error {response.status_code}: {response.text}")
+resp = requests.get(
+    "http://localhost/api/v1/hrrr/point/json/",
+    headers={"X-API-Key": "your-api-key"},
+    params={
+        "var": "TMP",              # temperature (Kelvin)
+        "timestamp": "2025-07-01T00:00:00",
+        "lat": 43.07, "lon": -89.4,
+        "epsg": 4326,
+    },
+)
+print(resp.status_code, resp.json())
 ```
 
-## Administer users and admin keys
-use key_manager_ui web front end to web front end users and their api keys.
-
-
-## Contribute
-
-Contributions are welcome! Please follow the steps below to get set up.
-
-1. Install Pixi
-    ```bash
-    curl -fsSL https://pixi.sh/install.sh | bash
-    ```
-    see other [installation options](https://pixi.sh/latest/#installation)
-
-2. Checkout repo
-    ```bash
-    git clone git@github.com:UW-Madison-DSI/weather_api.git
-    ```
-
-3. Install dev environment
-    ```bash
-    cd weather_api/weather_api
-    pixi install
-    ```
-
-4. Install the pre-commit hook
-    ```bash
-    pixi run pre-commit-install
-    ```
-    This installs a git hook that automatically runs ruff lint and format checks
-    before each commit, keeping code style consistent without extra effort.
-
-5. Make a pull request!
-
-### Linting and formatting
-
-The project uses [ruff](https://docs.astral.sh/ruff/) for linting and formatting.
-All commands are run from `weather_api/weather_api/`:
+Pre-populate the cache for a date range (see the
+[caching subsystem](docs/developer/caching-subsystem.md) doc):
 
 ```bash
-pixi run lint          # check for lint errors
-pixi run format        # auto-format code
-pixi run format-check  # check formatting without modifying files (used in CI)
+docker exec -d weather_api_interface \
+  pixi run python -m weather_api.cache_cli --start 2025-07-01T00 --end 2025-08-01T00
 ```
 
-Pull requests are checked by a GitHub Actions lint workflow that runs `lint` and
-`format-check`. Commits that fail either check will not be merged.
+> **Note:** an older version of this README documented an `--in-db` flag for
+> `cache_cli`; that flag does not exist. Use `--retention-months` (or the
+> `INDB_RETENTION_MONTHS` env var) instead.
+
+---
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `weather_api/` | The FastAPI service (Python 3.13, [Pixi](https://pixi.sh) env) |
+| `key_manager_ui/` | Streamlit admin UI for users/keys (port 8080) |
+| `postgis_db/` | PostGIS container: raster catalog + US-states geometry |
+| `docker-compose.yml` | Production compose (behind Traefik) |
+| `docker-compose-local.yml` | Local dev compose (publishes ports 80 / 8080) |
+| `docker-compose-db-only.yml` | Just the PostGIS database (port 5432) |
+| `docs/` | All documentation |
+
+## Contributing
+
+See [`docs/developer/contributing.md`](docs/developer/contributing.md) and
+[`docs/developer/local-dev-setup.md`](docs/developer/local-dev-setup.md).
+The short version: [install Pixi](https://pixi.sh), then from `weather_api/`:
+
+```bash
+pixi install
+pixi run pre-commit-install   # installs the ruff lint/format git hook
+pixi run ok-to-push           # format + lint + test, run before every PR
+```
+
+## License
+
+See [`LICENSE`](LICENSE).
