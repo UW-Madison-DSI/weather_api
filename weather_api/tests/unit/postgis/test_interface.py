@@ -238,3 +238,14 @@ class TestFloatsToDa:
         da = floats_to_da([(273.0,)], HRRRVar.TMP, self.POINT, [self.TS[0]])
         assert da.shape == (1,)
         assert float(da.values[0]) == pytest.approx(273.0)
+
+    def test_time_coord_is_tz_naive_datetime64(self):
+        # tz-aware input must be normalized: xarray stores tz-aware datetimes as
+        # object dtype, which cannot be serialized to netCDF.
+        da = floats_to_da(self.RESULTS, HRRRVar.TMP, self.POINT, self.TS)
+        assert da.time.dtype == np.dtype("datetime64[ns]")
+
+    def test_to_netcdf_serializes(self):
+        # Regression: netCDF export 500'd on tz-aware object-dtype time coords.
+        da = floats_to_da(self.RESULTS, HRRRVar.TMP, self.POINT, self.TS)
+        assert isinstance(da.to_netcdf(), (bytes, bytearray))
