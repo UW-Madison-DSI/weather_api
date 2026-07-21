@@ -500,6 +500,15 @@ def postgis_output_data_filter(da: xr.DataArray) -> xr.DataArray:
     return result_da.assign_attrs(da.attrs)
 
 
+def _utc_time_coord(timestamps: list[datetime]) -> list[np.datetime64]:
+    """tz-naive datetime64[ns] time coordinate for xarray.
+
+    xarray/netCDF cannot serialize tz-aware (object-dtype) datetimes. Request
+    timestamps are always UTC (api/schema.py), so drop the tz after normalizing.
+    """
+    return [np.datetime64(ts.astimezone(UTC).replace(tzinfo=None), "ns") for ts in timestamps]
+
+
 def floats_to_da(
     results: list[tuple[float]],
     var: HRRRVar,
@@ -522,7 +531,7 @@ def floats_to_da(
         coords=dict(
             lat=point.lat,
             lon=point.lon,
-            time=timestamps,
+            time=_utc_time_coord(timestamps),
         ),
         dims=["time"],
         attrs=attrs,
@@ -556,7 +565,10 @@ def bytes_to_da(
         download_timestamp_utc=datetime.now(UTC).isoformat(),
     )
     return postgis_output_data_filter(
-        xr.concat([binary_stream_to_da(x[0], da_name=var.value) for x in results], dim=timestamps)
+        xr.concat(
+            [binary_stream_to_da(x[0], da_name=var.value) for x in results],
+            dim=_utc_time_coord(timestamps),
+        )
         .rename({"concat_dim": "time"})
         .sel(band=1)
         .assign_attrs(attrs)
