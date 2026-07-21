@@ -67,9 +67,9 @@ path segment and the query parameters as a query string.
 > (`Input should be 'json' or 'netcdf'`). **`json` is point-only** (it returns a
 > single value per timestamp); bbox/state return gridded rasters.
 >
-> ⚠️ **NetCDF is currently broken** — every `netcdf` request returns **500**. Use
-> `json` (point) or `geotiff` (bbox/state) until it's fixed. See
-> [`capabilities-and-limits.md`](capabilities-and-limits.md#netcdf-output-is-broken).
+> **Datetimes** in responses are returned **tz-naive UTC** (e.g.
+> `2025-07-01T00:00:00`, no offset) so JSON and NetCDF serialize consistently —
+> see [datetimes and output formats](capabilities-and-limits.md#datetimes-and-output-formats).
 
 ### Common query parameters (all endpoints)
 
@@ -166,7 +166,7 @@ body is the data itself, formatted per the requested output format.
             "download_timestamp_utc":"2026-07-21T19:50:30Z"},
   "data": [298.3736267089844],
   "coords": {"lat":{"data":43.07},"lon":{"data":-89.4},
-             "time":{"dims":["time"],"data":["2025-07-01T00:00:00Z"]}},
+             "time":{"dims":["time"],"data":["2025-07-01T00:00:00"]}},
   "name": "TMP"
 }
 ```
@@ -220,7 +220,7 @@ r = httpx.get(download_url, headers={"X-API-Key": "wx_..."}); r.raise_for_status
 # JSON (point):
 da = xr.DataArray.from_dict(r.json())
 
-# NetCDF (once fixed): xr.open_dataset(BytesIO(r.content), engine="scipy")
+# NetCDF: xr.open_dataset(BytesIO(r.content))          # time is tz-naive UTC
 # GeoTIFF: write to a temp .tif then rioxarray.open_rasterio(path)  # bands = timesteps
 ```
 
@@ -234,7 +234,7 @@ da = xr.DataArray.from_dict(r.json())
 | **422** | Validation failure | Pydantic error list — see examples below |
 | **404** | Job not found, not yours, or not ready | `{"detail":"Job not found"}` / `Job not ready (status: ...)` |
 | **204** | Request valid but no data found | ⚠️ raised as an `HTTPException` *with* a detail body, which is non-standard for 204 |
-| **500** | **NetCDF output** (current bug), or unexpected server error | `Internal Server Error` |
+| **500** | Unexpected server error | `Internal Server Error` |
 
 **Verified 422 examples:**
 

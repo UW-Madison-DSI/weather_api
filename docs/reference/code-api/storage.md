@@ -9,7 +9,7 @@ GeoTIFF upload/download and S3 key/URL helpers.
 
 > Contains dead/latent-bug helpers (`upload_geotiff_path_to_s3`, the
 > filename-inference branch of `s3_object_name_from_filename`) — see
-> [HANDOFF §4.3](../../HANDOFF.md#43-small-latent-bugs-documented-not-fixed).
+> [HANDOFF §4.2](../../HANDOFF.md#42-small-latent-bugs-documented-not-fixed).
 
 ::: weather_api.s3
 

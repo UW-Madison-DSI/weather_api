@@ -92,9 +92,10 @@ can return bounding-box/state results as GeoTIFFs. **Time is encoded as bands**:
 band 1 = first timestamp, band 2 = second, etc.
 
 ### NetCDF
-A common scientific array file format (used heavily in climate/weather). Offered
-as an output format here but **currently broken** (returns HTTP 500 — see
-[`capabilities-and-limits.md`](capabilities-and-limits.md#netcdf-output-is-broken)).
+A common scientific array file format (used heavily in climate/weather),
+supported as an output format on all endpoints. Its `time` coordinate is returned
+tz-naive UTC (xarray/NetCDF can't serialize tz-aware datetimes) — see
+[datetimes and output formats](capabilities-and-limits.md#datetimes-and-output-formats).
 
 ### xarray / DataArray / Dataset
 The Python library this service uses to represent labeled N-dimensional arrays.

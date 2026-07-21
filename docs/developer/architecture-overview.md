@@ -83,8 +83,8 @@ Key facts:
 - The background job is a FastAPI `BackgroundTask`; it acquires a global
   semaphore (`MAX_CONCURRENT_BATCH_JOBS`, default 2) before doing work.
 - `/point/` supports `json`/`netcdf`; `/boundingbox/` and `/state/` support
-  `netcdf`/`geotiff`. (NetCDF is currently broken — see
-  [`../end-user/capabilities-and-limits.md`](../end-user/capabilities-and-limits.md#netcdf-output-is-broken).)
+  `netcdf`/`geotiff`. Datetime coordinates are returned tz-naive UTC so JSON and
+  NetCDF serialize consistently.
 
 ## Data fetch & cache pipeline
 
@@ -102,7 +102,7 @@ flowchart LR
         U --> R["register in PostGIS<br/>(raster2pgsql; in-DB if recent, else out-DB)"]
     end
     R --> Q["query PostGIS<br/>(point=ST_Value · bbox/state=ST_AsGDALRaster)"]
-    Q --> F["format: JSON / GeoTIFF / (NetCDF)"]
+    Q --> F["format: JSON / NetCDF / GeoTIFF"]
 ```
 
 Notes:

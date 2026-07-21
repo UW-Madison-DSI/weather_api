@@ -21,7 +21,7 @@ in JSON / NetCDF / GeoTIFF, reprojected to the caller's coordinate system.
 
 **What works (verified against a running stack on 2026-07-21):**
 - The three data endpoints (`/point`, `/boundingbox`, `/state`) for **JSON**
-  (point) and **GeoTIFF** (bbox/state) output.
+  (point), **NetCDF**, and **GeoTIFF** (bbox/state) output.
 - The **synchronous 200 path** (data already cached) and the **asynchronous 202
   path** (data fetched on demand): job created → background fetch from the public
   HRRRZarr archive → GeoTIFF uploaded to a private S3 bucket → registered in
@@ -37,9 +37,6 @@ in JSON / NetCDF / GeoTIFF, reprojected to the caller's coordinate system.
   (`restore_cli`) to rebuild the catalog if the DB is lost.
 
 **What is broken or half-built:**
-- **NetCDF output is broken.** Every NetCDF request (point/bbox/state) returns
-  HTTP 500 in the current code (root cause in §4.1). This is notable because the
-  API's own description text calls NetCDF the "recommended" format.
 - **The test suite is thin and mock-heavy.** `jobs.py`, the entire `auth/`
   package, `cache*`, `restore*`, `lifespan`, and all real database/S3 behavior
   have **no automated tests** (see `developer/testing.md`). The code *works* when
@@ -130,7 +127,7 @@ variables — is machinery in service of those two ideas. See
   window** (`HRRR_LOOKBACK_HOURS=3`, `HRRR_FETCH_DELAY_MINUTES=10`) were chosen.
 - **Why `MAX_CONCURRENT_BATCH_JOBS` defaults to exactly 2.**
 - **Why the 7-day `MAX_TIME_RANGE_DAYS` limit** (and why `main.py`'s description
-  text hard-codes 31 while the validator hard-codes 7 — see §4.4).
+  text hard-codes 31 while the validator hard-codes 7 — see §4.3).
 - **Why three separate compose files** exist (their purpose is clear from
   contents; the decision to split them is not explained anywhere).
 
@@ -138,19 +135,7 @@ variables — is machinery in service of those two ideas. See
 
 ## 4. Known issues, tech debt, and fragile spots
 
-### 4.1 NetCDF output returns HTTP 500 (highest impact)
-Verified on all three endpoints. `format_result_da` (`api/engine.py:126`) calls
-`result_da.to_netcdf()` **with no path**, which makes xarray use the in-memory
-**scipy/netCDF3** backend. netCDF3 cannot encode the `datetime64[ns]` time
-coordinate (int64), so it raises:
-`ValueError: could not safely cast array from int64 to int32`.
-The async job path (`jobs.py::format_result_to_bytes`) has the same call and the
-same latent failure. **Likely fix:** pass `engine="h5netcdf"` or `netcdf4` (both
-are in the dependency set and support int64), or set an explicit `encoding` on the
-`time` coord. Do not treat this as a config problem — it is a code bug. Add a
-regression test when you fix it.
-
-### 4.2 The test suite does not protect the risky code
+### 4.1 The test suite does not protect the risky code
 See `developer/testing.md` for the full matrix. Summary: unit tests cover pure
 functions (schema validation, wind math, filename building, `EPSGBounds`) and the
 **200 path only** (the integration tests force the cache-hit branch and mock
@@ -159,7 +144,7 @@ PostGIS, S3, Dask, and HRRRZarr). **Zero** coverage of: the 202/job lifecycle,
 hourly refresh, and the **entire auth subsystem** (API-key hashing, sessions,
 admin CRUD). Treat any change in those areas as unguarded.
 
-### 4.3 Small latent bugs (documented, not fixed)
+### 4.2 Small latent bugs (documented, not fixed)
 - **`s3_object_name_from_filename` filename-inference branch** applies integer
   formatting (`{:02d}`) to string fields — it would crash. The unit test avoids
   it by always passing an explicit timestamp; a comment in the test admits the
@@ -183,7 +168,7 @@ admin CRUD). Treat any change in those areas as unguarded.
   detail=...)` when there is no data; HTTP 204 responses are not supposed to carry
   a body.
 
-### 4.4 Config foot-guns
+### 4.3 Config foot-guns
 - **`MAX_TIME_RANGE_DAYS` has two different hard-coded defaults** (31 in
   `main.py`'s doc text, 7 in the enforcing validator). They agree only because
   `example.env` sets 7. If someone runs without that env var, the docs will claim
@@ -201,7 +186,7 @@ admin CRUD). Treat any change in those areas as unguarded.
   keep this audit surgical — but it means a fresh CI run on `main` fails the Lint
   workflow until someone runs the formatter.
 
-### 4.5 Operational fragility
+### 4.4 Operational fragility
 - **`key_manager_ui` depends entirely on the API being up.** Every page's first
   action is an HTTP call; a transient backend blip silently logs an admin out.
 - **`key_manager_ui` uses `altair`/`numpy` as *undeclared* (transitive)
@@ -217,8 +202,9 @@ admin CRUD). Treat any change in those areas as unguarded.
 
 ## 5. Suggested next steps (concrete, roughly ordered)
 
-1. **Fix NetCDF output** (§4.1) and add a regression test that requests each
-   format from each endpoint against a tiny cached fixture.
+1. **Add output-serialization regression tests** — request each format (JSON,
+   NetCDF, GeoTIFF) from each endpoint against a tiny cached fixture. This path
+   has no coverage today.
 2. **Stand up an integration test against a real (throwaway) PostGIS + a mocked
    or MinIO S3** so the 202 path, `jobs.py`, and the DB queries are exercised.
    Right now the highest-value code is the least tested.
@@ -242,8 +228,6 @@ These cannot be answered from the code — don't guess:
 
 - Why was the project paused, and is it expected to resume? Is it in production
   use right now (are there live API-key holders)?
-- What is the intended NetCDF behavior — was it ever working, and against which
-  client? (The consumption examples in the API description imply it was used.)
 - Is the private S3 bucket (`MYS3_*`) the system of record? What is its lifecycle
   / cost / retention policy? Is there a backup of it?
 - Are there real users/keys in the production `auth_db` that must be preserved?

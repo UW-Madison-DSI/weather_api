@@ -16,7 +16,7 @@ Everything marked "verified" was observed against a running instance on
 | **Temporal** | 2016-08-23 13:00 UTC → roughly the previous whole hour. |
 | **Time resolution** | Hourly (HRRR analysis hours). |
 | **Spatial resolution** | HRRR native grid (~3 km), reprojected to your requested CRS at query time. |
-| **Output formats** | JSON (point only), GeoTIFF (bbox/state). **NetCDF is currently broken.** |
+| **Output formats** | JSON (point only), NetCDF (all endpoints), GeoTIFF (bbox/state). |
 | **Projections (`epsg`)** | ~2,065 whitelisted EPSG codes (`data/conus_epsg_bounds_list.csv`); default 4326. |
 
 ## Hard request limits (verified)
@@ -92,14 +92,14 @@ dropped** — the response contains only the hours that *were* available. If
 There is no error or warning field telling you which hours were skipped; compare
 the returned `time` coordinate against what you asked for.
 
-### NetCDF output is broken
-Every `netcdf` request (point, bbox, and state) returns **HTTP 500**. Verified on
-all three endpoints. Root cause: the code serializes to an in-memory NetCDF3
-(scipy) buffer, which cannot encode the nanosecond `datetime64` time coordinate
-(`ValueError: could not safely cast array from int64 to int32`). This affects both
-the synchronous path and async job results. **Workaround for users:** request
-`json` (point) or `geotiff` (bbox/state). Fix tracked in
-[`../HANDOFF.md`](../HANDOFF.md#41-netcdf-output-returns-http-500-highest-impact).
+### Datetimes and output formats
+All three output formats work (verified against the live stack). **Datetime
+coordinates are returned tz-naive UTC** — e.g. `2025-07-01T00:00:00`, with no
+`Z`/`+00:00` offset. xarray/NetCDF cannot serialize timezone-aware datetimes, so
+timestamps (always UTC — see the datetime rules above) are normalized to tz-naive
+UTC before formatting, which keeps JSON, NetCDF, and GeoTIFF output consistent.
+(The `download_timestamp_utc` *attribute* still carries an explicit `+00:00`
+offset — it's metadata, not the `time` coordinate.)
 
 ### The `ALL` variable
 `var=ALL` returns all ten variables stacked on a `HRRRVar` dimension. It is the

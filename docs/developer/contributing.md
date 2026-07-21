@@ -51,8 +51,9 @@ pixi run pre-commit-install    # installs the ruff lint+format git hook
   `tests/integration/` (endpoint-level with the mocked stack).
 - Async code is tested by calling `asyncio.run(...)` directly (there is no
   `pytest-asyncio`).
-- If you fix one of the known bugs (e.g. NetCDF output), **add a regression
-  test** — several current bugs exist precisely because those paths are untested.
+- If you fix one of the known bugs (e.g. the dead S3 helper, or unenforced key
+  `expiry`), **add a regression test** — several current bugs exist precisely
+  because those paths are untested.
 
 ## Documentation
 

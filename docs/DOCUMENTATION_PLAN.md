@@ -20,7 +20,7 @@ Everything in `docs/` is grounded in one of:
 - **Live behavior verified** against a running local stack
   (`docker compose -f docker-compose-local.yml up`) on 2026-07-21: auth,
   validation errors, the 202→complete→download job lifecycle, a 200 cache-hit,
-  the raster catalog contents, and the NetCDF failure documented below.
+  the raster catalog contents, and output-format/datetime behavior.
 - **Git history** mined for design rationale (single author, ~103 commits,
   2025-06-11 → 2026-04-03).
 
@@ -120,7 +120,6 @@ README.md                      # rewritten: short, points into docs/
 | D4 | GeoTIFF upload uses **DEFLATE** compression (`CLAUDE.md`) | Uploads use **LZW** + `predictor=3`, tiled 128×128 (`s3.py`). |
 | D5 | `MAX_TIME_RANGE_DAYS` default | `main.py` uses **31** in the `/docs` blurb; `api/schema.py` (the enforced validator) defaults to **7**. `example.env` sets 7, so both agree in practice, but the two hard-coded defaults disagree. |
 | D6 | Job statuses `pending → processing → complete \| error` | A **`cancelled`** state also exists (admin cancel). |
-| D7 | API description calls NetCDF the "recommended" output format | **NetCDF output currently returns HTTP 500** on all three endpoints (see `capabilities-and-limits.md`). JSON (point) and GeoTIFF (bbox/state) work. |
 
 These are corrected in the new docs, and each is flagged for the next maintainer
 in `HANDOFF.md` (a stale doc is itself a useful signal).
@@ -180,7 +179,7 @@ treated as the source of truth for parameter names, types, and enums. The
 narrative reference adds what the schema cannot express:
 
 - worked, verified request/response **examples** (including exact error bodies);
-- **behavioral notes** (200 vs 202, cache-miss semantics, the NetCDF failure);
+- **behavioral notes** (200 vs 202, cache-miss semantics, tz-naive datetimes);
 - **units, CRS/EPSG handling**, and cross-endpoint format restrictions;
 - guidance on **consuming** each output format.
 

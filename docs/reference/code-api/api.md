@@ -14,9 +14,10 @@ The five data/job endpoints and the sync-vs-async dispatch.
 
 Fetch orchestration and output formatting (JSON / NetCDF / GeoTIFF).
 
-> The NetCDF serialization bug (`to_netcdf()` with no path → scipy/netCDF3 →
-> int64 time-coord failure) lives in `format_result_da`. See
-> [capabilities & limits](../../end-user/capabilities-and-limits.md#netcdf-output-is-broken).
+> `time` coordinates are normalized to tz-naive UTC (`datetime64[ns]`) in
+> `postgis/interface.py` before formatting, so JSON and NetCDF serialize
+> consistently. See
+> [datetimes & output formats](../../end-user/capabilities-and-limits.md#datetimes-and-output-formats).
 
 ::: weather_api.api.engine
 

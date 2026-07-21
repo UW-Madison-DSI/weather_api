@@ -111,7 +111,7 @@ curl -s -H "X-API-Key: $API_ADMIN_KEY" \
    "attrs":{"hrrr_var":"TMP","units":"K","crs":"epsg:4326", ...},
    "data":[298.37],
    "coords":{"lat":{"data":43.07},"lon":{"data":-89.4},
-             "time":{"data":["2025-07-01T00:00:00Z"]}},
+             "time":{"data":["2025-07-01T00:00:00"]}},
    "name":"TMP"}
   ```
   (`298.37 K` ≈ 25 °C — a plausible July morning in Madison, WI.)
@@ -149,9 +149,9 @@ options in [`../developer/caching-subsystem.md`](../developer/caching-subsystem.
 
 ## Known gotchas for a first run
 
-- **NetCDF output currently returns HTTP 500** (a code bug — see
-  [`../end-user/capabilities-and-limits.md`](../end-user/capabilities-and-limits.md)).
-  Use **JSON** (point) or **GeoTIFF** (bounding box / state) for now.
+- **Datetimes come back tz-naive UTC** (e.g. `2025-07-01T00:00:00`, no offset) so
+  JSON and NetCDF stay consistent — see
+  [`../end-user/capabilities-and-limits.md`](../end-user/capabilities-and-limits.md#datetimes-and-output-formats).
 - **A fresh install has an empty cache**, so your first request for any given
   (variable, hour) will be a `202`. This is expected.
 - **CONUS only** — latitude/longitude outside the contiguous US, and the states

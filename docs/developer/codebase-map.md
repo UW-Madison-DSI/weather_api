@@ -34,7 +34,7 @@ Source lives under `weather_api/src/weather_api/`. Entry point is `main.py`.
 | Module | Lines | Role |
 |---|---:|---|
 | `api/routes.py` | 178 | The five endpoints. `point`/`boundingbox`/`state` share `_handle_data_request`, which calls `count_missing_for_request` → either returns `202` (create job + background task) or runs `get_data` and returns `200`. Also `jobs/{id}` (status) and `jobs/{id}/result` (download). Auth is a router-wide `Depends(verify_api_key)`. |
-| `api/engine.py` | 146 | `get_data()` orchestrates a request: fetch (via `hrrr.data.fetch_data`), and for `ALL` fan out across variables in a thread pool; then `format_result_da()` serializes to JSON / NetCDF / GeoTIFF. **The NetCDF 500 bug is here** (line ~126: `result_da.to_netcdf()` with no path). |
+| `api/engine.py` | 146 | `get_data()` orchestrates a request: fetch (via `hrrr.data.fetch_data`), and for `ALL` fan out across variables in a thread pool; then `format_result_da()` serializes to JSON / NetCDF / GeoTIFF. (Time coordinates are normalized to tz-naive UTC upstream in `postgis/interface.py` so NetCDF/JSON serialize consistently.) |
 | `api/schema.py` | 278 | The request models (`PointRequest`, `BBoxRequest`, `StateRequest`) and their validation: flexible datetime parsing, time-range + archive-bounds limits, and CONUS-bounds checks via `EPSGBounds` (reads the EPSG CSV). Also `JobResponse`, `CONUSPoint`/`CONUSBoundingBox`, and `shape_to_str`. |
 
 ### The `hrrr` package — the weather-data core
@@ -49,7 +49,7 @@ Source lives under `weather_api/src/weather_api/`. Entry point is `main.py`.
 
 | Module | Lines | Role |
 |---|---:|---|
-| `s3.py` | 347 | `S3Interface` (boto3) for the **private** bucket: upload a dataset as a GeoTIFF (LZW, `predictor=3`, 128² tiles), download, list. Plus key helpers: `s3_object_name` (`YYYY/MM/DD/HH/VAR_YYYYMMDDHH.tif`), `full_s3_url` (`/vsis3/...` for PostGIS), `sanitize_data_for_serialization`. **Contains dead/latent-bug helpers** — see [`../HANDOFF.md`](../HANDOFF.md#43-small-latent-bugs-documented-not-fixed). |
+| `s3.py` | 347 | `S3Interface` (boto3) for the **private** bucket: upload a dataset as a GeoTIFF (LZW, `predictor=3`, 128² tiles), download, list. Plus key helpers: `s3_object_name` (`YYYY/MM/DD/HH/VAR_YYYYMMDDHH.tif`), `full_s3_url` (`/vsis3/...` for PostGIS), `sanitize_data_for_serialization`. **Contains dead/latent-bug helpers** — see [`../HANDOFF.md`](../HANDOFF.md#42-small-latent-bugs-documented-not-fixed). |
 | `postgis/interface.py` | 559 | `PostGISRasterInterface` — the raster catalog gateway. `register_raster` (shells out to `raster2pgsql`, in-DB vs out-DB), `get_missing_timestamps`, `single_raster_data_exists`, `fetch` (dispatches to the three SQL queries), `rollover_to_outdb`, `run_maintenance` (GIST index + `ANALYZE`), and the result→`DataArray` converters incl. `postgis_output_data_filter` (physical-plausibility NaN filtering). Also `ConnectionString`. |
 | `postgis/queries.py` | 87 | The three parameterized SQL templates: `point_query` (`ST_Value`, one float per hour), `bbox_query` and `state_query` (`ST_AsGDALRaster` GeoTIFF bytes, clipped/unioned/reprojected). |
 
@@ -163,7 +163,7 @@ Details and full column lists in [`database-schema.md`](database-schema.md).
 | How data is fetched from HRRRZarr | `hrrr/data.py` |
 | WSPD/WDIR math | `hrrr/calculated.py` |
 | Request validation / limits | `api/schema.py` |
-| Output serialization (incl. NetCDF bug) | `api/engine.py`, `jobs.py` |
+| Output serialization (JSON/NetCDF/GeoTIFF) | `api/engine.py`, `jobs.py` |
 | SQL for point/bbox/state | `postgis/queries.py` |
 | Raster registration / in-DB vs out-DB | `postgis/interface.py`, `hrrr/data.py::_should_store_indb` |
 | Batch-job behavior / ETA / cancellation | `jobs.py` |

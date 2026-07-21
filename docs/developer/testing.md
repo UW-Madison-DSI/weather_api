@@ -95,8 +95,8 @@ Individual tests patch `api.engine.fetch_data` to return synthetic xarray
 ## Suggested testing priorities (for the next maintainer)
 
 In rough order of value (see [`../HANDOFF.md`](../HANDOFF.md#5-suggested-next-steps-concrete-roughly-ordered)):
-1. A regression test for **each output format on each endpoint** (would have
-   caught the NetCDF 500).
+1. A regression test for **each output format on each endpoint** — output
+   serialization (JSON/NetCDF/GeoTIFF) is currently untested.
 2. An **integration test against a throwaway PostGIS** (+ MinIO or a faked S3) to
    cover the 202 path, `jobs.py`, and the real SQL.
 3. **Auth tests** — key hashing/verification, session expiry, admin

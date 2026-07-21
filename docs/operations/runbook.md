@@ -155,7 +155,6 @@ Day-to-day (create/deactivate/delete keys, promote users) is done in the
 
 | Symptom | Likely cause | Diagnosis / fix |
 |---|---|---|
-| **NetCDF request → 500** | Known code bug (int64 time coord + scipy backend) | Not a config issue. Use `json`/`geotiff`; fix per [`../HANDOFF.md`](../HANDOFF.md#41-netcdf-output-returns-http-500-highest-impact). |
 | **All data requests → 403** | Missing/invalid `X-API-Key` | Confirm the header and that the key `is_active`. Bogus key returns `{"detail":"Unauthorized: Invalid API Key"}`. |
 | **Every request → 202 (never 200)** | Empty/sparse cache | Expected when nothing is cached. Pre-populate with `cache_cli`; verify with the catalog query above. |
 | **Job stuck `pending`** | Both job slots busy (`MAX_CONCURRENT_BATCH_JOBS=2`) or the background task isn't progressing | Check Admin UI → Batch Jobs (active) and API logs. Other jobs must finish first; a wedged job can be cancelled from the UI. |

@@ -119,7 +119,7 @@ all *other* sessions.
   you change where the API lives, set `API_URL` in the environment rather than
   editing code.
 - The UI depends on `altair`/`numpy` transitively (not declared) — see
-  [`../HANDOFF.md`](../HANDOFF.md#45-operational-fragility).
+  [`../HANDOFF.md`](../HANDOFF.md#44-operational-fragility).
 - Full admin-endpoint list and behavior:
   [`../developer/codebase-map.md`](../developer/codebase-map.md#authroutes_adminpy-1146-lines-the-admin-api)
   and `weather_api/src/weather_api/auth/routes_admin.py`.
