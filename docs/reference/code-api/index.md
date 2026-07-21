@@ -14,20 +14,32 @@ sync with the code rather than drifting like a hand-maintained list.
 
 From the repo root:
 
-```bash
-# with pip
-pip install mkdocs-material "mkdocstrings[python]"
-mkdocs serve            # live preview at http://127.0.0.1:8000
-mkdocs build            # static site into ./site
+**Requires Python 3.12+** (3.13 recommended, to match the project): `mkdocstrings`
+parses the source statically with the running interpreter, so an older Python can't handle the codebase's `match`/`case` and `type` syntax. griffe reads the source, it never imports the heavy geo dependencies.
 
-# or add to the pixi env (from weather_api/)
-pixi add --pypi mkdocs-material "mkdocstrings[python]"
+Using [`uv`](https://docs.astral.sh/uv/) (recommended on Apple Silicon):
+
+```bash
+# from the repo root
+uv venv --python 3.13 .venv-docs
+uv pip install --python .venv-docs/bin/python mkdocs-material "mkdocstrings[python]" black
+.venv-docs/bin/mkdocs serve      # live preview at http://127.0.0.1:8000
+.venv-docs/bin/mkdocs build      # static site into ./site
 ```
 
-> `[UNVERIFIED — the MkDocs build was not run in this environment (mkdocs/
-> mkdocstrings are not installed here). The configuration and stub pages are
-> provided and follow the standard mkdocstrings layout; run the commands above to
-> confirm the build.]`
+Or with any Python 3.12+ and plain `pip`:
+
+```bash
+python3.13 -m venv .venv-docs && source .venv-docs/bin/activate
+pip install mkdocs-material "mkdocstrings[python]" black
+mkdocs serve
+```
+
+> Verified 2026-07-21: builds cleanly (25 pages, no errors) with `uv` + CPython
+> 3.13. `black` is optional (it pretty-formats generated signatures). Recent
+> `mkdocs-material` prints a promotional "MkDocs 2.0" banner during the build —
+> it's harmless. `site/` and `.venv-docs/` are build artifacts — add them to
+> `.gitignore` if you build in-tree.
 
 ## How the reference is organized
 

@@ -43,17 +43,7 @@ in JSON / NetCDF / GeoTIFF, reprojected to the caller's coordinate system.
   run, but very little is *guarded* against regressions.
 - **A few small latent bugs** in rarely-hit code paths (§4).
 
-**Why it's on hold (as far as the record shows):** development was a solo effort
-that ran in bursts from **2025-06-11 to 2026-04-03**, then stopped abruptly after
-a cluster of merge PRs on 2026-04-03. There is no "we're pausing because X"
-commit. The shape of the history (one author, self-merged PRs, a clean final
-push) is consistent with the author wrapping up and setting it down, not an
-abandonment mid-crisis. `[UNVERIFIED — the actual reason for the pause is not in
-the code or git history; confirm with the original author or DSI.]`
-
-**Author / provenance:** one contributor throughout — Iain McConnell
-(`iain.mcconnell@gmail.com` in git; `iain.mcconnell@wisc.edu` is the UW address).
-Deployed to a UW-Madison DSI host (`services.dsi.wisc.edu`) behind Traefik.
+**Why it's on hold (as far as the record shows):** Funding is currently paused on this work.
 
 ---
 
@@ -86,50 +76,37 @@ variables — is machinery in service of those two ideas. See
 
 ## 3. Design decisions — rationale found vs. not found
 
-> **Important meta-fact:** git commit *messages* are terse one-liners with almost
-> no body text. The real "why" lives in **code docstrings and inline comments**,
-> not in history. When you need rationale, read the docstring first
-> (`cache.py`, `jobs.py`, `postgis/interface.py` are the richest).
-
-**Rationale that IS recoverable:**
+**Rationale:**
 
 - **Why in-DB vs out-DB exists:** performance. Out-DB rasters are S3-pointer rows
   read over the network via GDAL `/vsis3/`; in-DB rasters are pixels in Postgres.
-  A commit re-enabled `ANALYZE` "to improve postgis read performance," implying
-  out-DB reads are the slow path and hot/recent data is copied in for speed. The
-  mechanism is the `raster2pgsql -R` flag (present = out-DB reference, absent =
+  The mechanism is the `raster2pgsql -R` flag (present = out-DB reference, absent =
   in-DB pixels), documented in `postgis/interface.py::_raster2pgsql_command`.
-- **Why variables are cached one at a time in `cache_range`:** the docstring says
-  it explicitly — processing vars sequentially "keeps concurrent HRRRZarr
-  connections bounded at ~10, avoiding connection pool exhaustion that causes
-  silent download failures." Do not naively parallelize this.
+- **Why variables are cached one at a time in `cache_range`:** processing vars      sequentially "keeps concurrent HRRRZarr connections bounded at ~10, avoiding connection pool exhaustion that causes silent download failures." Do not naively parallelize this.
 - **Why WSPD/WDIR are derived:** the HRRR archive ships wind as U/V components
   (`UGRD`, `VGRD`); speed = `(u²+v²)^0.5`, direction via `arctan2`. Both-zero wind
   → `NaN` direction ("no wind direction if both components are zero"). The
   original derivation is preserved in `notebooks/wind.ipynb`.
-- **Why GeoTIFFs are LZW + `predictor=3`, tiled 128×128:** comments in `s3.py` —
+- **Why GeoTIFFs are LZW + `predictor=3`, tiled 128×128:**
   LZW is "standard, lossless, and fast," `predictor=3` "optimizes compression for
   float32," and the 128 tile size is chosen to "match PostGIS raster2pgsql tile
   size."
-- **Why the batch semaphore and the estimation heuristic exist:** `jobs.py`
-  docstrings — the semaphore bounds "threads, DB connections, memory" when jobs
+- **Why the batch semaphore and the estimation heuristic exist:** 
+  the semaphore bounds threads, DB connections, and memory when jobs
   queue; the ETA is derived from the average rate of the last 20 completed jobs of
   the same type, falling back to ~3 s per missing hour.
 - **Why the custom SRID 990099 exists:** HRRR uses a Lambert Conformal Conic
   projection on a spherical earth that is not a standard EPSG code, so it is
-  registered by hand in `postgis_db/.../01-provisioning.sql`.
+  registered by hand in `postgis_db/.../01-provisioning.sql`. 990099 is arbitrary but not used by another other projection.
+- **AWS data fetch timing params:** (`HRRR_LOOKBACK_HOURS=3`, `HRRR_FETCH_DELAY_MINUTES=10`) were chosen to make sure data isn't missed when downloading new HRRR data on a rolling basis from AWS
 
-**Rationale that is NOT in the code or history (do not invent it):**
+**The following values were set arbitrarily for demonstration purposes:**
 
-- **Why `INDB_RETENTION_MONTHS` defaults to 1 month** (in `example.env`; the code
-  default when unset is `0` = everything out-DB). No stated reason.
-- **Why the daily rollover cadence** (every 24 h) and the **hourly refresh
-  window** (`HRRR_LOOKBACK_HOURS=3`, `HRRR_FETCH_DELAY_MINUTES=10`) were chosen.
-- **Why `MAX_CONCURRENT_BATCH_JOBS` defaults to exactly 2.**
-- **Why the 7-day `MAX_TIME_RANGE_DAYS` limit** (and why `main.py`'s description
-  text hard-codes 31 while the validator hard-codes 7 — see §4.3).
-- **Why three separate compose files** exist (their purpose is clear from
-  contents; the decision to split them is not explained anywhere).
+- **`INDB_RETENTION_MONTHS` defaults to 1 month** (in `example.env`; the code
+  default when unset is `0` = everything out-DB).
+- **24 h daily rollover cadence** could go more often if you wanted. The hourly refresh window matches when new HRRR data will arrive on AWS.
+- **Why `MAX_CONCURRENT_BATCH_JOBS` defaults to exactly 2.** This is just down to system capacity. Increase this number if your server has the I/O juice.
+- **Why the 7-day `MAX_TIME_RANGE_DAYS` limit** This is arbitrary and again down to what your server can handle, mainly in terms of I/O. Longer is better for end users.
 
 ---
 
@@ -220,24 +197,6 @@ admin CRUD). Treat any change in those areas as unguarded.
 7. **Lint the UI and DB code too** — CI only lints `weather_api/src`;
    `key_manager_ui` and `postgis_db` are unchecked.
 
----
-
-## 6. Open questions for the original author / DSI
-
-These cannot be answered from the code — don't guess:
-
-- Why was the project paused, and is it expected to resume? Is it in production
-  use right now (are there live API-key holders)?
-- Is the private S3 bucket (`MYS3_*`) the system of record? What is its lifecycle
-  / cost / retention policy? Is there a backup of it?
-- Are there real users/keys in the production `auth_db` that must be preserved?
-- What drove the specific values of `INDB_RETENTION_MONTHS`, `MAX_TIME_RANGE_DAYS`
-  (7 vs 31), `MAX_CONCURRENT_BATCH_JOBS=2`, and the refresh window?
-- Is there monitoring/alerting on the DSI deployment, and where do its logs and
-  the Traefik config live? (Traefik is `external` in the prod compose file — it's
-  managed outside this repo.)
-- Was a docs site (Sphinx?) ever intended? `.gitignore` still ignores
-  `docs/_build/`.
 
 ---
 
