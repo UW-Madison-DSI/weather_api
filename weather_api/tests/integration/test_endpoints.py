@@ -18,6 +18,7 @@ from tests.integration.conftest import (
     make_point_da,
     make_spatial_da,
     make_geotiff_da,
+    make_real_geotiff_da,
 )
 
 FETCH_DATA_PATH = "weather_api.api.engine.fetch_data"
@@ -306,6 +307,13 @@ class TestBBoxEndpoint:
         with patch(FETCH_DATA_PATH, return_value=make_geotiff_da()):
             response = client.get(self.geotiff_url, params=BBOX_PARAMS, headers=VALID_HEADERS)
         assert response.headers["content-disposition"].endswith('.tif"')
+
+    def test_geotiff_is_real_tiff_end_to_end(self, client):
+        # Full endpoint -> engine -> rioxarray path with a real CRS-bearing array.
+        with patch(FETCH_DATA_PATH, return_value=make_real_geotiff_da()):
+            response = client.get(self.geotiff_url, params=BBOX_PARAMS, headers=VALID_HEADERS)
+        assert response.status_code == 200
+        assert response.content[:4] in (b"II*\x00", b"MM\x00*")
 
 
 # ---------------------------------------------------------------------------

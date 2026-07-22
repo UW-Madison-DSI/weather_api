@@ -1,8 +1,11 @@
 import os
+from datetime import date, timedelta
+
 import httpx
 import pandas as pd
 import streamlit as st
-from datetime import date, timedelta
+
+from key_manager_ui.api_client import safe_get
 
 API_URL = os.environ.get("API_URL", "http://weatherapi:80/admin")
 
@@ -52,6 +55,7 @@ if not st.session_state.user_info.get("is_admin"):
 
 
 # --- DIALOG DEFINITIONS (must be defined before any rendering) ---
+
 
 @st.dialog("Confirm: Deactivate Key")
 def deactivate_key_dialog(key_id: int, preview: str):
@@ -138,8 +142,7 @@ load_lifetime = _col_sum_lifetime.button("Load Lifetime Stats", key="load_lifeti
 
 # Fetch week data if not cached
 if st.session_state.ku_summary_data is None:
-    with get_client() as client:
-        resp = client.get("/usage/summary", params={"include_lifetime": "false"})
+    resp = safe_get("/usage/summary", params={"include_lifetime": "false"})
     if resp.status_code == 200:
         st.session_state.ku_summary_data = resp.json().get("keys", [])
     else:
@@ -165,7 +168,9 @@ if summary_rows:
     display_cols = ["user_email", "key_hash_preview", "status", "week_requests", "week_bytes_mb"]
 
     if st.session_state.ku_lifetime_data:
-        df_sum_full["total_bytes"] = pd.to_numeric(df_sum_full["total_bytes"], errors="coerce").fillna(0)
+        df_sum_full["total_bytes"] = pd.to_numeric(
+            df_sum_full["total_bytes"], errors="coerce"
+        ).fillna(0)
         df_sum_full["total_bytes_mb"] = (df_sum_full["total_bytes"] / 1_048_576).round(3)
         display_cols += ["total_requests", "total_bytes_mb"]
 
@@ -188,7 +193,7 @@ if summary_rows:
 
     event_sum = st.dataframe(
         df_sum_display,
-        width='stretch',
+        width="stretch",
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
@@ -239,7 +244,11 @@ with col_status:
     key_status = st.selectbox(
         "Key Status",
         options=_status_options,
-        format_func=lambda x: {"all": "All Keys", "active": "Active Only", "inactive": "Inactive Only"}[x],
+        format_func=lambda x: {
+            "all": "All Keys",
+            "active": "Active Only",
+            "inactive": "Inactive Only",
+        }[x],
         index=_status_options.index(st.session_state.ku_key_status),
         key="ku_key_status_input",
     )
@@ -294,7 +303,9 @@ if not records:
     st.info("No usage records found.")
 else:
     df_rec_full = pd.DataFrame(records)
-    df_rec_full["bytes_returned"] = pd.to_numeric(df_rec_full["bytes_returned"], errors="coerce").fillna(0)
+    df_rec_full["bytes_returned"] = pd.to_numeric(
+        df_rec_full["bytes_returned"], errors="coerce"
+    ).fillna(0)
     df_rec_full["bytes_mb"] = (df_rec_full["bytes_returned"] / 1_048_576).round(3)
     df_rec_full["status"] = df_rec_full["is_active"].map({True: "Active", False: "Inactive"})
 
@@ -307,13 +318,13 @@ else:
         "output_format": "Format",
         "bytes_mb": "Data (MB)",
     }
-    df_rec_display = df_rec_full[
-        [c for c in rec_display_cols if c in df_rec_full.columns]
-    ].rename(columns=rec_display_cols)
+    df_rec_display = df_rec_full[[c for c in rec_display_cols if c in df_rec_full.columns]].rename(
+        columns=rec_display_cols
+    )
 
     event_rec = st.dataframe(
         df_rec_display,
-        width='stretch',
+        width="stretch",
         hide_index=True,
         on_select="rerun",
         selection_mode="single-row",
@@ -339,7 +350,9 @@ with col_prev:
         st.session_state.ku_page -= 1
         st.rerun()
 with col_info:
-    st.caption(f"Page {st.session_state.ku_page} of {total_pages}  |  {total_records:,} total records")
+    st.caption(
+        f"Page {st.session_state.ku_page} of {total_pages}  |  {total_records:,} total records"
+    )
 with col_next:
     if st.button("Next →", disabled=(st.session_state.ku_page >= total_pages)):
         st.session_state.ku_page += 1

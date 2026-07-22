@@ -337,7 +337,7 @@ def fetch_data(
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     dask_client: Client,
-    export_epsg: int = 4236,
+    export_epsg: int = 4326,
     perf_collector: "RequestPerfCollector | None" = None,
 ) -> xr.DataArray | None:
     """

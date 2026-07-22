@@ -30,11 +30,15 @@ def verify_api_key(x_api_key: str = Security(api_key_header), db: Session = Depe
     return key_record
 
 
-def generate_api_key() -> tuple[str, str]:
-    """Returns (plain_key, hashed_key)"""
+def generate_api_key() -> tuple[str, str, str]:
+    """Returns (plain_key, hashed_key, prefix).
+
+    prefix is the leading 12 chars of the real key (e.g. 'wx_...'), stored for
+    display/identification in the admin UI.
+    """
     plain_key = f"wx_{secrets.token_urlsafe(32)}"
     hashed_key = hashlib.sha256(plain_key.encode()).hexdigest()
-    return plain_key, hashed_key
+    return plain_key, hashed_key, plain_key[:12]
 
 
 def generate_session_token() -> str:

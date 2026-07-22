@@ -100,7 +100,7 @@ def init_auth_db(engine: Engine | None = None) -> None:
             admin_key = APIKey(
                 user_id=admin_from_db.id,
                 key_hash=hashlib.sha256(admin_api_key.encode()).hexdigest(),
-                prefix="sk_",
+                prefix=admin_api_key[:12],
                 tier="admin",
                 key_type="all",
             )
