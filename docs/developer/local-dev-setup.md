@@ -124,9 +124,10 @@ Caveats when running on the host:
 - **CI:** the Lint workflow runs `pixi run lint` + `pixi run format-check` on
   every push/PR to `main`.
 
-> ⚠️ CI and pre-commit only cover `weather_api/src/`. **`key_manager_ui/` and
-> `postgis_db/` are not linted or format-checked.** If you touch those, run ruff
-> on them manually.
+> ⚠️ Pre-commit only covers `weather_api/src/`. CI lints **both** `weather_api/src/`
+> and `key_manager_ui/src/` (a matrix in `lint.yml`); `postgis_db/` is SQL/shell
+> (no Python to lint). If you edit `key_manager_ui`, run `pixi run lint` /
+> `pixi run format-check` from that directory.
 
 See [`contributing.md`](contributing.md) for the PR flow and CI details, and
 [`testing.md`](testing.md) for the test suite.

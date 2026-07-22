@@ -16,8 +16,8 @@ theme:
       primary: indigo
 
 # The code-API reference is generated from docstrings + type hints via
-# mkdocstrings. Build with a standalone Python 3.12+ (3.13 to match the project;
-# NOT pixi — its env is osx-64). On Apple Silicon, using uv:
+# mkdocstrings. Build with a standalone Python 3.12+ (3.13 to match the project) —
+# the mkdocs/mkdocstrings toolchain isn't part of the pixi env, so use uv:
 #   uv venv --python 3.13 .venv-docs
 #   uv pip install --python .venv-docs/bin/python mkdocs-material "mkdocstrings[python]" black
 #   .venv-docs/bin/mkdocs serve   # or: .venv-docs/bin/mkdocs build

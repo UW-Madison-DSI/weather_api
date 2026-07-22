@@ -111,15 +111,14 @@ all *other* sessions.
 
 ## Operational notes for admins
 
-- **The UI hard-depends on the API being up.** Every page's first action is an
-  HTTP call; a transient backend error on `/dashboard` is treated as an expired
-  session and silently logs you out. If the UI misbehaves, check the API
-  container first.
+- **The UI depends on the API being up.** Every page's first action is an HTTP
+  call. If the API is unreachable or returns a server error, the page shows a
+  "retry in a moment" message and keeps your session; you're returned to the
+  login screen only on a genuine auth failure (401/403). If the UI misbehaves,
+  check the API container first.
 - **`API_URL` is duplicated across all six UI files** with the same default. If
   you change where the API lives, set `API_URL` in the environment rather than
   editing code.
-- The UI depends on `altair`/`numpy` transitively (not declared) — see
-  [`../HANDOFF.md`](../HANDOFF.md#44-operational-fragility).
 - Full admin-endpoint list and behavior:
   [`../developer/codebase-map.md`](../developer/codebase-map.md#authroutes_adminpy-1146-lines-the-admin-api)
   and `weather_api/src/weather_api/auth/routes_admin.py`.

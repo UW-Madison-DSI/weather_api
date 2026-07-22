@@ -51,18 +51,18 @@ Individual tests patch `api.engine.fetch_data` to return synthetic xarray
 | Area | Status | What's actually verified |
 |---|---|---|
 | `api/schema.py` | ✅ good | datetime parsing/defaulting/swap, archive+range limits, CONUS-bounds validators, `EPSGBounds`, all 48 states, `shape()` builders. |
-| `api/engine.py` | ✅ good | `download_filename` (all formats), `format_result_da` (json/netcdf/geotiff via mocked `.rio`, 204 on None, headers), `get_data` single + `ALL`. |
+| `api/engine.py` | ✅ good | `download_filename` (all formats), `format_result_da` (JSON/NetCDF; GeoTIFF via real rioxarray serialization; empty 204 on None; headers), `get_data` single + `ALL`. |
 | `hrrr/calculated.py` | ✅ good | `wind_speed`/`wind_direction` (scalar/numpy/xarray, quadrants, calm→NaN), `calculate()` + attrs, non-calculated→`ValueError`. |
 | `hrrr/schema.py` | ✅ good | `HRRRVar` properties, str-enum construction, `CONUSState` (48; excludes AK/HI). |
 | `hrrr/data.py` | ✅ good (mocked I/O) | missing-set logic, sorting, partial-failure exclusion, cached-deps gating & fallback, zarr-vs-cached branch. |
 | `api/routes.py` | 🟡 partial | **200 path only** — routing, 403 auth, 422 validation, format negotiation, `ALL` fan-out, 204. |
 | `postgis/interface.py` | 🟡 partial | **pure functions only** — `ConnectionString`, `_raster2pgsql_command` construction, `postgis_output_data_filter`, `floats_to_da`. |
-| `s3.py` | 🟡 partial | pure helpers only — `s3_object_name` (explicit-timestamp path), `full_s3_url`, `sanitize_data_for_serialization`. |
+| `s3.py` | 🟡 partial | pure helpers — `s3_object_name`, `s3_object_name_from_filename` (explicit-timestamp and filename-inference paths), `full_s3_url`, `sanitize_data_for_serialization`. |
 | `jobs.py` | ❌ none | the entire async batch-job system. |
 | `postgis/queries.py` | ❌ none | SQL never executed/asserted. |
 | `cache.py` / `cache_cli.py` | ❌ none | retry/repair/backoff, CLI. |
 | `restore.py` / `restore_cli.py` | ❌ none | incl. the pure, easily-testable `parse_s3_key`. |
-| `auth/*` (all) | ❌ none* | key hashing/verify, sessions, admin CRUD, usage, email, bcrypt, DB init/seed. (*only the `verify_api_key` *contract* is stubbed in integration.) |
+| `auth/*` | 🟡 partial | `password` bcrypt hash/verify, `generate_api_key` (`wx_` prefix), `generate_session_token`, `admin_only`, and SQLite-backed `APIKey.prefix` + `get_current_user` session-expiry. Untested: admin CRUD routes, `usage`, `email`, DB init/seed. |
 | `lifespan.py` | ❌ none | refresh/rollover loops never run (patched out). |
 | `perf/*` | ⚪ incidental | no assertions; runs live in the integration middleware. |
 | `dependencies/dask/logging/config/main` | ⚪ glue | imported transitively; no dedicated tests. |
@@ -77,16 +77,12 @@ Individual tests patch `api.engine.fetch_data` to return synthetic xarray
 2. **No test touches a real database or S3.** All PostGIS queries
    (`get_missing_timestamps`, `register_raster`, `fetch`, `rollover_to_outdb`)
    and all `S3Interface` methods are mocked. `queries.py` SQL is never executed.
-3. **The entire auth subsystem is untested** — security-relevant and worth
-   prioritizing.
+3. **The admin CRUD routes (`auth/routes_admin.py`), usage tracking, and email are
+   untested** — key hashing, session expiry, and the admin gate are now covered.
 4. **Caching, restore, retention/rollover, and the lifespan loops are untested.**
 
 ## Known test caveats (documented in the tests themselves)
 
-- `tests/unit/test_s3.py` only exercises `s3_object_name_from_filename` with an
-  **explicit** timestamp, because the filename-inference branch has a string/int
-  formatting bug (`{:02d}` on string fields). That branch is untested and known
-  broken.
 - `test_calculate_unimplemented_calculated_var_raises` is effectively a **no-op**
   — it re-runs WSPD/WDIR rather than constructing an unimplemented calculated var,
   so the `NotImplementedError` branch isn't truly covered.
@@ -95,10 +91,7 @@ Individual tests patch `api.engine.fetch_data` to return synthetic xarray
 ## Suggested testing priorities (for the next maintainer)
 
 In rough order of value (see [`../HANDOFF.md`](../HANDOFF.md#5-suggested-next-steps-concrete-roughly-ordered)):
-1. A regression test for **each output format on each endpoint** — output
-   serialization (JSON/NetCDF/GeoTIFF) is currently untested.
-2. An **integration test against a throwaway PostGIS** (+ MinIO or a faked S3) to
+1. An **integration test against a throwaway PostGIS** (+ MinIO or a faked S3) to
    cover the 202 path, `jobs.py`, and the real SQL.
-3. **Auth tests** — key hashing/verification, session expiry, admin
-   authorization.
-4. A unit test for `restore.parse_s3_key` (pure, trivial to test).
+2. **Admin-authorization tests** for the untested `auth/routes_admin.py` CRUD routes.
+3. A unit test for `restore.parse_s3_key` (pure, trivial to test).

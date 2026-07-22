@@ -17,7 +17,7 @@ From the repo root:
 **Requires Python 3.12+** (3.13 recommended, to match the project): `mkdocstrings`
 parses the source statically with the running interpreter, so an older Python can't handle the codebase's `match`/`case` and `type` syntax. griffe reads the source, it never imports the heavy geo dependencies.
 
-Using [`uv`](https://docs.astral.sh/uv/) (recommended on Apple Silicon):
+Using [`uv`](https://docs.astral.sh/uv/) (the mkdocs toolchain isn't in the pixi env):
 
 ```bash
 # from the repo root

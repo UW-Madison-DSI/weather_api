@@ -68,9 +68,9 @@ service (`env_file: .env`) and by `python-dotenv` in code. Start from
 | `POSTGRES_DB` | `postgres` | raster layer | **Raster catalog** DB name. |
 | `AUTHDB_NAME` | `auth_db` | auth layer | **Auth** DB name. |
 | `LOCAL_DATABASE_FOLDER` | `./pgdata/db` | compose | Host path bind-mounted as the Postgres data dir. |
-| `POSTGRES_HOST` † | `postgis` | `routes_admin` catalog conn | DB host for the admin catalog endpoints. |
-| `POSTGRES_PORT` † | `5432` | `routes_admin` catalog conn | DB port for the admin catalog endpoints. |
-| `CATALOG_QUERY_TIMEOUT_MS` † | `60000` | `routes_admin` | `statement_timeout` for catalog-stats/coverage queries. |
+| `POSTGRES_HOST` | `postgis` | `routes_admin` catalog conn | DB host for the admin catalog endpoints. |
+| `POSTGRES_PORT` | `5432` | `routes_admin` catalog conn | DB port for the admin catalog endpoints. |
+| `CATALOG_QUERY_TIMEOUT_MS` | `60000` | `routes_admin` | `statement_timeout` for catalog-stats/coverage queries. |
 
 ### Private S3 bucket (GeoTIFF cache)
 
@@ -87,8 +87,7 @@ service (`env_file: .env`) and by `python-dotenv` in code. Start from
 > **`MYS3_*`**, not `AWS_*`. The compose files remap `MYS3_*` → `AWS_*`
 > *inside the postgis container* so GDAL/`raster2pgsql` can read out-DB rasters,
 > and `register_raster` sets `AWS_*` in the `raster2pgsql` subprocess env. You
-> only ever set `MYS3_*`. (A legacy `S3_BUCKET_NAME` fallback exists in two dead
-> code paths — ignore it.)
+> only ever set `MYS3_*`.
 
 ### GDAL / raster
 
@@ -149,15 +148,8 @@ service (`env_file: .env`) and by `python-dotenv` in code. Start from
 | `INDB_RETENTION_MONTHS` | `1`; **code default 0** | In-DB hot-window size in months (0 ⇒ everything out-DB). |
 | `HRRR_FETCH_DELAY_MINUTES` | `10` | Minutes past the hour the hourly refresh runs. |
 | `HRRR_LOOKBACK_HOURS` | `3` | Hours refreshed each cycle. |
-| `MAX_TIME_RANGE_DAYS` | `7`; **validator default 7, docs-text default 31** | Max span per request (see note). |
+| `MAX_TIME_RANGE_DAYS` | `7` | Max span per request. |
 | `MAX_CONCURRENT_BATCH_JOBS` | `2` | Simultaneous fetch jobs (semaphore). |
-
-† = **read by code but absent from `example.env`.** They have in-code defaults, so
-the app runs without them, but add them to your `.env` for clarity.
-
-> **`MAX_TIME_RANGE_DAYS` caveat:** the enforcing validator defaults to **7**;
-> the `/docs` description text is built from a separate default of **31** in
-> `main.py`. They only agree because `example.env` sets 7. Set it explicitly.
 
 ---
 
@@ -178,7 +170,7 @@ the app runs without them, but add them to your `.env` for clarity.
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `lint.yml` | push/PR to `main` | `pixi run lint` + `pixi run format-check` (scope: `weather_api/src` only) |
+| `lint.yml` | push/PR to `main` | `pixi run lint` + `pixi run format-check`, matrix over `weather_api/src` + `key_manager_ui/src` |
 | `test.yml` | push/PR to `main` (+ callable) | `pixi run -e test pytest` (all external services mocked — see [`testing.md`](testing.md)) |
 | `build.yml` | push to `main` (+ manual) | runs tests, then builds & pushes the two GHCR images |
 

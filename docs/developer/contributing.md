@@ -39,9 +39,10 @@ pixi run pre-commit-install    # installs the ruff lint+format git hook
 - Timestamps are **UTC everywhere**. Be careful with datetime handling (it's been
   a source of bugs historically).
 
-> ⚠️ **Linting scope:** pre-commit and CI only check `weather_api/src/`.
-> `key_manager_ui/` and `postgis_db/` are **not** covered. If you edit those, run
-> `ruff check` / `ruff format` on them manually so style stays consistent.
+> ⚠️ **Linting scope:** pre-commit checks `weather_api/src/`; CI lints **both**
+> `weather_api/src/` and `key_manager_ui/src/`. `postgis_db/` is SQL/shell (no
+> Python to lint). If you edit `key_manager_ui`, run `ruff check` / `ruff format`
+> from that directory.
 
 ## Tests
 

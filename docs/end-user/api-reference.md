@@ -233,7 +233,7 @@ da = xr.DataArray.from_dict(r.json())
 | **403** | Missing or invalid API key | `{"detail":"Unauthorized: Invalid API Key"}` |
 | **422** | Validation failure | Pydantic error list — see examples below |
 | **404** | Job not found, not yours, or not ready | `{"detail":"Job not found"}` / `Job not ready (status: ...)` |
-| **204** | Request valid but no data found | ⚠️ raised as an `HTTPException` *with* a detail body, which is non-standard for 204 |
+| **204** | Request valid but no data found | empty body (no content) |
 | **500** | Unexpected server error | `Internal Server Error` |
 
 **Verified 422 examples:**

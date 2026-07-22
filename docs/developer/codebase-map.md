@@ -22,7 +22,7 @@ Source lives under `weather_api/src/weather_api/`. Entry point is `main.py`.
 
 | Module | Lines | Role |
 |---|---:|---|
-| `main.py` | 133 | Builds the `FastAPI` app: mounts the data router and the `/admin` sub-app, sets up the perf middleware, `/`, `/health`, `/favicon.ico`, and the big `/docs` description text (including the async-job usage examples). Reads `MAX_TIME_RANGE_DAYS` for the description (defaults to **31** here — note the mismatch with the validator's 7). |
+| `main.py` | 133 | Builds the `FastAPI` app: mounts the data router and the `/admin` sub-app, sets up the perf middleware, `/`, `/health`, `/favicon.ico`, and the big `/docs` description text (including the async-job usage examples). Imports `MAX_TIME_RANGE_DAYS` from `api.schema` for the description (single source, default 7). |
 | `dependencies.py` | 7 | Instantiates the three shared singletons imported everywhere: `dask_client`, `postgis` (`PostGISRasterInterface`), `s3` (`S3Interface`). **Importing this starts a local Dask cluster.** |
 | `lifespan.py` | 64 | Startup/shutdown: seeds the auth DB, then runs two loops — hourly cache refresh and daily rollover. |
 | `config.py` | 21 | Loads `api_config.json` into a Pydantic `Config` (file paths/URLs for projection params, state shapefile, EPSG CSV). |
@@ -127,15 +127,17 @@ walkthrough.
 | File | Lines | Role |
 |---|---:|---|
 | `app.py` | 36 | Entry point: page config, session-state init, `st.navigation` (admin pages shown only to admins). |
+| `api_client.py` | — | Shared httpx client factory + `safe_get` (resilient GET: surfaces transport/5xx errors, clears the session only on 401/403). |
 | `pages/Home.py` | 173 | Login/register/reset UI + the user Dashboard (view/generate own keys, change password). |
 | `pages/1_Admin_User_Management.py` | 293 | User search, promote, delete; per-user key management. |
 | `pages/2_Admin_Key_Usage.py` | 346 | Usage summary + record search; key activate/deactivate/delete. |
 | `pages/3_Admin_Raster_Catalog.py` | 241 | Catalog stats + coverage report (charts). |
 | `pages/4_Admin_Batch_Jobs.py` | 566 | Active jobs, cancel, history + charts. |
 
-Notes: reads `API_URL` (duplicated in all six files) and `MINIMUM_PASSWORD_LENGTH`;
-runs on port 8080; declares `streamlit`/`httpx`/`pandas` but uses
-`altair`/`numpy` transitively.
+Notes: reads `API_URL` (duplicated across the page files) and
+`MINIMUM_PASSWORD_LENGTH`; runs on port 8080; declares
+`streamlit`/`httpx`/`pandas`/`altair`/`numpy`. Pages share `get_client`/`safe_get`
+from `api_client.py`.
 
 ---
 

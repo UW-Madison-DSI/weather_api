@@ -30,12 +30,6 @@ Everything marked "verified" was observed against a running instance on
 | Supported projection | must be in the EPSG whitelist | model validator | `422` |
 | Concurrent batch jobs | **2** (`MAX_CONCURRENT_BATCH_JOBS`) | semaphore in `jobs.py` | extra jobs wait `pending` |
 
-> Note on the 7-day limit: the enforcing validator defaults to **7** days, but the
-> text in the `/docs` description is generated from a *different* default (**31**)
-> in `main.py`. They agree only because `example.env` sets the variable to 7. If
-> you deploy without `MAX_TIME_RANGE_DAYS` set, the docs will say 31 while
-> requests over 7 days are rejected. Treat the validator (7) as truth.
-
 ## Data latency / freshness
 
 - The maximum accepted timestamp is `now − 1h`; the code assumes data from ~2 h

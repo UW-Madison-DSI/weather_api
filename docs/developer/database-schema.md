@@ -107,7 +107,7 @@ erDiagram
       int id PK
       int user_id FK
       string key_hash UK "sha256"
-      string prefix "default sk_ (keys start wx_)"
+      string prefix "leading 12 chars of the key (wx_...)"
       bool is_active
       datetime expiry "nullable; NOT enforced at auth"
       datetime last_used
@@ -153,8 +153,8 @@ confirmation and reset flows.
 Notable facts (also flagged in [`../HANDOFF.md`](../HANDOFF.md)):
 - Passwords are **bcrypt**; API keys are **SHA-256** (fast, fine for
   high-entropy random tokens).
-- `api_keys.prefix` defaults to `"sk_"` in the schema, but generated keys start
-  with `"wx_"` — the stored prefix doesn't match the real key prefix.
+- `api_keys.prefix` stores the leading 12 characters of the real key (e.g.
+  `wx_…`), set at creation.
 - `api_keys.expiry` exists but `verify_api_key` only checks `is_active`, so
   expiry is **not enforced** — `[UNVERIFIED whether intended]`.
 - `batch_jobs` and `api_key_usage_records` cascade-delete with their API key.

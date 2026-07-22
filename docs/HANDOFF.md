@@ -6,8 +6,8 @@ knowledge that is *not* obvious from the code, so you don't spend weeks
 reverse-engineering it. It is opinionated and honest about what is solid and
 what is fragile.
 
-If you read nothing else, read §1 (state), §4 (known issues), and §6 (open
-questions).
+If you read nothing else, read §1 (state), §4 (known issues), and §5 (suggested
+next steps).
 
 ---
 
@@ -37,11 +37,10 @@ in JSON / NetCDF / GeoTIFF, reprojected to the caller's coordinate system.
   (`restore_cli`) to rebuild the catalog if the DB is lost.
 
 **What is broken or half-built:**
-- **The test suite is thin and mock-heavy.** `jobs.py`, the entire `auth/`
-  package, `cache*`, `restore*`, `lifespan`, and all real database/S3 behavior
-  have **no automated tests** (see `developer/testing.md`). The code *works* when
-  run, but very little is *guarded* against regressions.
-- **A few small latent bugs** in rarely-hit code paths (§4).
+- **The test suite is thin and mock-heavy.** `jobs.py`, `cache*`, `restore*`,
+  `lifespan`, the admin CRUD routes, and all real database/S3 behavior have **no
+  automated tests** (see `developer/testing.md`). The code *works* when run, but
+  much of it is not *guarded* against regressions.
 
 **Why it's on hold (as far as the record shows):** Funding is currently paused on this work.
 
@@ -114,61 +113,15 @@ variables — is machinery in service of those two ideas. See
 
 ### 4.1 The test suite does not protect the risky code
 See `developer/testing.md` for the full matrix. Summary: unit tests cover pure
-functions (schema validation, wind math, filename building, `EPSGBounds`) and the
-**200 path only** (the integration tests force the cache-hit branch and mock
-PostGIS, S3, Dask, and HRRRZarr). **Zero** coverage of: the 202/job lifecycle,
-`jobs.py`, real PostGIS queries, real S3, `cache*`, `restore*`, rollover, the
-hourly refresh, and the **entire auth subsystem** (API-key hashing, sessions,
-admin CRUD). Treat any change in those areas as unguarded.
+functions (schema validation, wind math, filename building, `EPSGBounds`), the
+auth key/session logic (hashing, key generation, session expiry), output
+serialization (JSON/NetCDF and a real GeoTIFF), and the **200 path** (the
+integration tests force the cache-hit branch and mock PostGIS, S3, Dask, and
+HRRRZarr). **No** coverage of: the 202/job lifecycle, `jobs.py`, real PostGIS
+queries, real S3, `cache*`, `restore*`, rollover, the hourly refresh, and the
+admin CRUD routes. Treat any change in those areas as unguarded.
 
-### 4.2 Small latent bugs (documented, not fixed)
-- **`s3_object_name_from_filename` filename-inference branch** applies integer
-  formatting (`{:02d}`) to string fields — it would crash. The unit test avoids
-  it by always passing an explicit timestamp; a comment in the test admits the
-  branch is buggy.
-- **`upload_geotiff_path_to_s3` (`s3.py`) is dead and broken** — it calls
-  `s3_object_name()` with keyword arguments that function doesn't accept. Nothing
-  calls it. Safe to delete, but confirm first.
-- **`fetch_data` default `export_epsg=4236`** is a typo for `4326` (WGS84). Never
-  triggered from the API (routes always pass the real EPSG), so latent only.
-- **`file_from_s3` / `upload_geotiff_path_to_s3` read `S3_BUCKET_NAME`** as an
-  env fallback, but everything else uses `MYS3_BUCKET_NAME`. Only reachable if a
-  caller passes `bucket_name=None`, which the normal path never does.
-- **`HRRRVar` level type mismatch** — the `HRRRLevel` `Literal` lists
-  `"0_04-0_04m_below_surface"` but the actual value used for `TSOIL`/`SOILW` is
-  `"0.04_0.04m_below_ground"`. Cosmetic (the `Literal` is not enforced at
-  runtime) but confusing.
-- **`APIKey.prefix` column defaults to `"sk_"`**, but generated keys start with
-  **`wx_`** (`generate_api_key`). The stored prefix does not match the real key
-  prefix.
-- **204 with a body** — `format_result_da` raises `HTTPException(status_code=204,
-  detail=...)` when there is no data; HTTP 204 responses are not supposed to carry
-  a body.
-
-### 4.3 Config foot-guns
-- **`MAX_TIME_RANGE_DAYS` has two different hard-coded defaults** (31 in
-  `main.py`'s doc text, 7 in the enforcing validator). They agree only because
-  `example.env` sets 7. If someone runs without that env var, the docs will claim
-  31 days while requests over 7 days are rejected.
-- **Three env vars are read by code but absent from `example.env`:**
-  `POSTGRES_HOST`, `POSTGRES_PORT`, `CATALOG_QUERY_TIMEOUT_MS`. They have
-  in-code defaults, so it works, but they are undocumented. (Full table in
-  `developer/deployment-guide.md`.)
-- **Doc drift** in the old README/`CLAUDE.md` (env var names, the `--in-db` flag,
-  S3 layout, compression) — see `DOCUMENTATION_PLAN.md` §3c. Corrected in the new
-  docs; listed here so you know the *old* docs lied.
-- **CI `format-check` is currently red.** `ruff format --check` wants to reformat
-  `cache_cli.py:45` (an implicit two-string concatenation it would join into one
-  line). It's a one-line cosmetic fix (`pixi run format`), left untouched here to
-  keep this audit surgical — but it means a fresh CI run on `main` fails the Lint
-  workflow until someone runs the formatter.
-
-### 4.4 Operational fragility
-- **`key_manager_ui` depends entirely on the API being up.** Every page's first
-  action is an HTTP call; a transient backend blip silently logs an admin out.
-- **`key_manager_ui` uses `altair`/`numpy` as *undeclared* (transitive)
-  dependencies.** They resolve today via streamlit/pandas, but a future version
-  bump could break the charts. Declare them explicitly.
+### 4.2 Operational fragility
 - **`cache_cli` prints a harmless `Error in sys.excepthook:` line at shutdown**
   (Dask/atexit noise). The exit code is still 0 and the cache report is complete.
 - **Timezone handling was historically error-prone** (a commit specifically
@@ -179,28 +132,20 @@ admin CRUD). Treat any change in those areas as unguarded.
 
 ## 5. Suggested next steps (concrete, roughly ordered)
 
-1. **Add output-serialization regression tests** — request each format (JSON,
-   NetCDF, GeoTIFF) from each endpoint against a tiny cached fixture. This path
-   has no coverage today.
-2. **Stand up an integration test against a real (throwaway) PostGIS + a mocked
+1. **Stand up an integration test against a real (throwaway) PostGIS + a mocked
    or MinIO S3** so the 202 path, `jobs.py`, and the DB queries are exercised.
    Right now the highest-value code is the least tested.
-3. **Add auth tests** — key hashing/verification, session expiry, admin
-   authorization. This is security-relevant and completely untested.
-4. **Reconcile config defaults and docs** — pick one `MAX_TIME_RANGE_DAYS`
-   default, add the three missing vars to `example.env`, and delete the
-   dead/broken S3 helpers.
-5. **Declare `altair`/`numpy`** in `key_manager_ui/pyproject.toml`.
-6. **Decide the retention policy on purpose** — `INDB_RETENTION_MONTHS`, rollover
+2. **Add admin-authorization tests** — the admin CRUD routes in
+   `auth/routes_admin.py` are still untested (key hashing, key/prefix generation,
+   and session expiry are now covered).
+3. **Decide the retention policy on purpose** — `INDB_RETENTION_MONTHS`, rollover
    cadence, and the hourly-refresh window are currently unexplained defaults;
    size them against real disk/latency numbers from `catalog-stats`.
-7. **Lint the UI and DB code too** — CI only lints `weather_api/src`;
-   `key_manager_ui` and `postgis_db` are unchecked.
 
 
 ---
 
-## 7. Where to look next
+## 6. Where to look next
 
 - New to the system? → `getting-started/quickstart.md`
 - Consuming the API? → `end-user/api-reference.md`,
