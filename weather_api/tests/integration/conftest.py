@@ -17,6 +17,7 @@ os.environ.setdefault("MYS3_BUCKET_NAME", "test-bucket")
 
 import numpy as np
 import pytest
+import rioxarray  # noqa: F401  (registers the .rio accessor for make_real_geotiff_da)
 import xarray as xr
 from unittest.mock import MagicMock, patch
 from starlette.testclient import TestClient
@@ -71,6 +72,12 @@ def make_geotiff_da():
 
     da.rio.to_raster.side_effect = fake_to_raster
     return da
+
+
+def make_real_geotiff_da():
+    """Real CRS-bearing spatial DataArray so the geotiff path serializes a genuine
+    GeoTIFF end-to-end (make_geotiff_da mocks .rio.to_raster; this does not)."""
+    return make_spatial_da().rio.write_crs("EPSG:4326")
 
 
 @pytest.fixture(scope="session")

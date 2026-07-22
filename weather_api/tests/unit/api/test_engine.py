@@ -6,10 +6,10 @@ No network, S3, or database calls are made.
 """
 import pytest
 import numpy as np
+import rioxarray  # noqa: F401  (registers the .rio accessor used below)
 import xarray as xr
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
-from fastapi import HTTPException
 from fastapi.responses import Response
 
 from weather_api.api.engine import download_filename, format_result_da, get_data
@@ -79,6 +79,23 @@ def simple_da(name="TMP") -> xr.DataArray:
     )
 
 
+def spatial_da_with_crs() -> xr.DataArray:
+    """Real CRS-bearing spatial DataArray so the geotiff path serializes for real."""
+    times = np.array(["2024-06-01T12:00"], dtype="datetime64[ns]")
+    da = xr.DataArray(
+        data=np.zeros((1, 4, 4), dtype="float32"),
+        coords={
+            "time": times,
+            "y": np.linspace(44.0, 40.0, 4),
+            "x": np.linspace(-91.0, -87.0, 4),
+        },
+        dims=["time", "y", "x"],
+        name="TMP",
+        attrs={"units": "K"},
+    )
+    return da.rio.write_crs("EPSG:4326")
+
+
 # ---------------------------------------------------------------------------
 # download_filename
 # ---------------------------------------------------------------------------
@@ -135,10 +152,12 @@ class TestDownloadFilename:
 # ---------------------------------------------------------------------------
 
 class TestFormatResultDa:
-    def test_none_input_raises_http_exception_204(self):
-        with pytest.raises(HTTPException) as exc_info:
-            format_result_da(None, "json")
-        assert exc_info.value.status_code == 204
+    def test_none_input_returns_empty_204(self):
+        result, byte_count = format_result_da(None, "json")
+        assert isinstance(result, Response)
+        assert result.status_code == 204
+        assert result.body == b""
+        assert byte_count == 0
 
     def test_json_output_returns_dict(self):
         result, _ = format_result_da(simple_da(), "json")
@@ -179,6 +198,14 @@ class TestFormatResultDa:
         format_result_da(da, "geotiff")
         call_kwargs = da.rio.to_raster.call_args[1]
         assert call_kwargs.get("driver") == "GTiff"
+
+    def test_geotiff_output_is_real_tiff(self):
+        # Exercises real rioxarray serialization (the rest of the suite mocks it).
+        # A GeoTIFF starts with the little- or big-endian TIFF magic number.
+        result, nbytes = format_result_da(spatial_da_with_crs(), "geotiff")
+        assert isinstance(result, Response)
+        assert result.body[:4] in (b"II*\x00", b"MM\x00*")
+        assert nbytes == len(result.body) > 0
 
     def test_headers_are_attached_to_netcdf_response(self):
         headers = {"Content-Disposition": 'attachment; filename="test.nc"'}
@@ -229,14 +256,18 @@ class TestGetData:
 
         assert isinstance(result, Response)
 
-    def test_none_fetch_result_raises_http_exception(self):
+    def test_none_fetch_result_returns_empty_204(self):
         postgis, s3, dask_client, _ = self._make_deps()
         req = make_point_request(var=HRRRVar.TMP)
 
         with patch("weather_api.api.engine.fetch_data", return_value=None):
-            with pytest.raises(HTTPException) as exc_info:
-                get_data(req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client)
-        assert exc_info.value.status_code == 204
+            result, byte_count = get_data(
+                req, postgis=postgis, s3=s3, output_format="json", dask_client=dask_client
+            )
+        assert isinstance(result, Response)
+        assert result.status_code == 204
+        assert result.body == b""
+        assert byte_count == 0
 
     def test_fetch_data_called_with_correct_var_and_shape(self):
         postgis, s3, dask_client, da = self._make_deps()

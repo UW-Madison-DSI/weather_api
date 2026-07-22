@@ -67,9 +67,24 @@ class TestS3ObjectName:
 # ---------------------------------------------------------------------------
 
 class TestS3ObjectNameFromFilename:
-    """Only tests the path where an explicit timestamp is provided, since the
-    filename-inference branch has a string/int format mismatch bug (uses {:02d}
-    on string variables extracted from the filename)."""
+    """Covers both the explicit-timestamp path and the filename-inference path.
+
+    The filename-inference branch (no timestamp) is what rollover_to_outdb uses;
+    it previously crashed on a {:02d}-on-string format bug.
+    """
+
+    def test_inferred_from_filename_no_timestamp(self):
+        # rollover_to_outdb calls this with no timestamp; must not crash and must
+        # match the explicit-timestamp key for the same filename.
+        path = Path("TMP_2024060112.tif")
+        assert s3_object_name_from_filename(path) == "2024/06/01/12/TMP_2024060112.tif"
+
+    def test_inferred_matches_explicit_timestamp(self):
+        path = Path("PRES_2025070100.tif")
+        ts = datetime(2025, 7, 1, 0)
+        assert s3_object_name_from_filename(path) == s3_object_name_from_filename(
+            path, timestamp=ts
+        )
 
     def test_explicit_timestamp_format(self):
         path = Path("TMP_2024060112.tif")

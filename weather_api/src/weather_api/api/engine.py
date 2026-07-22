@@ -9,7 +9,6 @@ from typing import Any, Literal
 import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from dask.distributed import Client
-from fastapi import HTTPException
 from fastapi.responses import Response
 
 from weather_api.api.schema import BBoxRequest, PointRequest, StateRequest, shape_to_str
@@ -119,9 +118,8 @@ def format_result_da(
     Convert results data array to API output format. Returns (response, byte_count).
     """
     if result_da is None:
-        raise HTTPException(
-            status_code=204, detail="Request processed successfully, but no data found."
-        )
+        # 204 No Content: the response body must be empty per the HTTP spec.
+        return Response(status_code=204), 0
 
     match output_format:
         case "netcdf":

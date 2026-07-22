@@ -1,7 +1,10 @@
 import os
+
 import httpx
 import pandas as pd
 import streamlit as st
+
+from key_manager_ui.api_client import safe_get
 
 API_URL = os.environ.get("API_URL", "http://weatherapi:80/admin")
 
@@ -46,6 +49,7 @@ if not st.session_state.user_info.get("is_admin"):
 
 # --- DIALOG AND HELPER DEFINITIONS ---
 
+
 @st.dialog("Confirm: Promote to Admin")
 def promote_dialog(user_ids: list):
     st.warning(f"Grant admin privileges to {len(user_ids)} user(s)?")
@@ -67,8 +71,7 @@ def promote_dialog(user_ids: list):
 @st.dialog("Confirm: Delete Users")
 def delete_users_dialog(user_ids: list):
     st.error(
-        f"DANGER: Permanently delete {len(user_ids)} user(s) "
-        "and all their API keys and sessions."
+        f"DANGER: Permanently delete {len(user_ids)} user(s) and all their API keys and sessions."
     )
     st.caption("User IDs: " + ", ".join(str(i) for i in user_ids))
     confirm_text = st.text_input('Type "DELETE" to confirm')
@@ -181,16 +184,15 @@ if search_clicked:
     st.rerun()
 
 # --- FETCH USERS ---
-with get_client() as client:
-    resp = client.get(
-        "/users",
-        params={
-            "search": st.session_state.um_search or None,
-            "search_type": st.session_state.um_search_type,
-            "page": st.session_state.um_page,
-            "page_size": st.session_state.um_page_size,
-        },
-    )
+resp = safe_get(
+    "/users",
+    params={
+        "search": st.session_state.um_search or None,
+        "search_type": st.session_state.um_search_type,
+        "page": st.session_state.um_page,
+        "page_size": st.session_state.um_page_size,
+    },
+)
 
 if resp.status_code != 200:
     st.error(f"Failed to load users: {resp.status_code}")
@@ -217,7 +219,7 @@ else:
     }
     event = st.dataframe(
         df,
-        width='stretch',
+        width="stretch",
         hide_index=True,
         column_config=column_config,
         on_select="rerun",
@@ -272,9 +274,7 @@ st.subheader("Key Management")
 
 if len(selected_user_ids) == 1 and users_data:
     target_id = selected_user_ids[0]
-    target_email = next(
-        (u["email"] for u in users_data if u["id"] == target_id), str(target_id)
-    )
+    target_email = next((u["email"] for u in users_data if u["id"] == target_id), str(target_id))
     with st.expander(f"Keys for {target_email}", expanded=True):
         with get_client() as client:
             keys_resp = client.get(f"/users/{target_id}/keys")

@@ -23,7 +23,7 @@ packages = ["src/weather_api"]
 
 [tool.pixi.project]
 channels = ["conda-forge"]
-platforms = ["osx-64", "linux-64"]
+platforms = ["osx-64", "linux-64", "osx-arm64"]
 
 [tool.pixi.pypi-dependencies]
 weather_api = { path = ".", editable = true }

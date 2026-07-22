@@ -1,9 +1,12 @@
 import os
-import httpx
+from datetime import date, timedelta
+
 import altair as alt
+import httpx
 import pandas as pd
 import streamlit as st
-from datetime import date, timedelta
+
+from key_manager_ui.api_client import safe_get
 
 API_URL = os.environ.get("API_URL", "http://weatherapi:80/admin")
 
@@ -64,8 +67,7 @@ _col_hdr.subheader("Catalog Summary")
 if _col_refresh.button("Refresh", key="refresh_catalog"):
     st.rerun()
 
-with get_client() as client:
-    cat_resp = client.get("/catalog-stats")
+cat_resp = safe_get("/catalog-stats")
 
 if cat_resp.status_code == 503:
     st.warning(f"Raster catalog unavailable: {cat_resp.json().get('detail')}")
@@ -95,7 +97,7 @@ if by_var:
     st.divider()
     storage_types = sorted(df_cat["storage_type"].unique())
     storage_cols = st.columns(len(storage_types))
-    for col, stype in zip(storage_cols, storage_types):
+    for col, stype in zip(storage_cols, storage_types, strict=True):
         subset = df_cat[df_cat["storage_type"] == stype]
         count = subset["tile_count"].sum()
         oldest = subset["oldest"].min()
@@ -131,7 +133,7 @@ if by_var:
         )
         .properties(width="container", height=300, title="Tiles by Variable and Storage Type")
     )
-    st.altair_chart(chart_summary, width='stretch')
+    st.altair_chart(chart_summary, width="stretch")
 
     # Pivot detail table
     st.caption("Full detail by variable and storage type")
@@ -151,7 +153,9 @@ st.divider()
 
 # ── SECTION B: COVERAGE REPORT ────────────────────────────────────────────────
 st.subheader("Data Coverage Report")
-st.caption("Shows contiguous time segments where data exists for each variable, coloured by storage type.")
+st.caption(
+    "Shows contiguous time segments where data exists for each variable, coloured by storage type."
+)
 
 col_start, col_end, col_btn = st.columns([2, 2, 1], vertical_alignment="bottom")
 with col_start:
@@ -220,7 +224,7 @@ if st.session_state.rc_segments is not None:
                 title=f"Coverage {cov_start} → {cov_end}",
             )
         )
-        st.altair_chart(gantt, width='stretch')
+        st.altair_chart(gantt, width="stretch")
 
         # Summary table below chart
         df_summary_cov = (

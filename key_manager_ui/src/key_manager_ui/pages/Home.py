@@ -1,8 +1,10 @@
 import os
+
 import httpx
 import pandas as pd
 import streamlit as st
 
+from key_manager_ui.api_client import safe_get
 
 # Configuration
 API_URL = os.environ.get("API_URL", "http://weatherapi:80/admin")
@@ -13,8 +15,9 @@ def get_client():
     return httpx.Client(
         base_url=API_URL,
         cookies=st.session_state.auth_cookies,
-        headers={"Accept": "application/json"}
+        headers={"Accept": "application/json"},
     )
+
 
 st.set_page_config(page_title="HRRR Data API User Portal", layout="wide", page_icon="⛈️")
 
@@ -40,7 +43,7 @@ if st.session_state.auth_cookies is None:
                 with httpx.Client(base_url=API_URL) as client:
                     resp = client.post(
                         "/complete-password-reset",
-                        data={"token": reset_token, "new_password": new_pass}
+                        data={"token": reset_token, "new_password": new_pass},
                     )
                     if resp.status_code == 200:
                         st.query_params.clear()
@@ -67,7 +70,7 @@ if st.session_state.auth_cookies is None:
                             st.rerun()
                         else:
                             try:
-                                error_detail = resp.json().get('detail', 'Unknown error')
+                                error_detail = resp.json().get("detail", "Unknown error")
                             except Exception:
                                 error_detail = f"Server returned HTML (Status: {resp.status_code}). Check your API URL/Mount point."
                             st.error(f"Login failed: {error_detail}")
@@ -75,7 +78,9 @@ if st.session_state.auth_cookies is None:
         elif choice == "Register":
             with st.form("reg_form"):
                 reg_email = st.text_input("Email (@wisc.edu)")
-                reg_pass = st.text_input(f"Password (minimum {MINIMUM_PASSWORD_LENGTH} characters)", type="password")
+                reg_pass = st.text_input(
+                    f"Password (minimum {MINIMUM_PASSWORD_LENGTH} characters)", type="password"
+                )
                 reg_pass_confirm = st.text_input("Confirm Password", type="password")
                 if st.form_submit_button("Request Access"):
                     if len(reg_pass) < MINIMUM_PASSWORD_LENGTH:
@@ -84,12 +89,14 @@ if st.session_state.auth_cookies is None:
                         st.error("Passwords do not match.")
                     else:
                         with httpx.Client(base_url=API_URL) as client:
-                            resp = client.post("/register", data={"email": reg_email, "password": reg_pass})
+                            resp = client.post(
+                                "/register", data={"email": reg_email, "password": reg_pass}
+                            )
                             if resp.status_code == 200:
                                 st.query_params["registration_sent"] = "true"
                                 st.rerun()
                             else:
-                                st.error(resp.json().get('detail'))
+                                st.error(resp.json().get("detail"))
 
         elif choice == "Reset Password":
             with st.form("request_reset_form"):
@@ -98,7 +105,12 @@ if st.session_state.auth_cookies is None:
                     with httpx.Client(base_url=API_URL) as client:
                         resp = client.post("/request-password-reset", data={"email": reset_email})
                         if resp.status_code == 200:
-                            st.success(resp.json().get("message", "If that email is registered, you'll receive a reset link."))
+                            st.success(
+                                resp.json().get(
+                                    "message",
+                                    "If that email is registered, you'll receive a reset link.",
+                                )
+                            )
                         else:
                             try:
                                 st.error(resp.json().get("detail", "Request failed."))
@@ -125,31 +137,35 @@ else:
                 new_p_confirm = st.text_input("Confirm New Password", type="password")
                 if st.form_submit_button("Update Password"):
                     if len(new_p) < MINIMUM_PASSWORD_LENGTH:
-                        st.error(f"New password must be at least {MINIMUM_PASSWORD_LENGTH} characters.")
+                        st.error(
+                            f"New password must be at least {MINIMUM_PASSWORD_LENGTH} characters."
+                        )
                     elif new_p != new_p_confirm:
                         st.error("New passwords do not match.")
                     else:
                         with get_client() as client:
-                            r = client.post("/reset-password", data={"current_password": curr_p, "new_password": new_p})
+                            r = client.post(
+                                "/reset-password",
+                                data={"current_password": curr_p, "new_password": new_p},
+                            )
                         if r.status_code == 200:
                             st.success("Password Updated")
                         else:
                             st.error(r.json().get("detail"))
 
-    # Fetch Dashboard Data
-    with get_client() as client:
-        dash_resp = client.get("/dashboard")
-        if dash_resp.status_code != 200:
-            st.session_state.auth_cookies = None
-            st.rerun()
-        data = dash_resp.json()
+    # Fetch Dashboard Data (safe_get clears the session only on a real 401/403)
+    dash_resp = safe_get("/dashboard")
+    if dash_resp.status_code != 200:
+        st.error("Could not load your dashboard. Please retry in a moment.")
+        st.stop()
+    data = dash_resp.json()
 
     st.title("Dashboard")
 
     # --- SECTION 1: API KEYS (Always visible to everyone) ---
     st.header("Your API Keys")
-    if data.get('user_keys'):
-        df_keys = pd.DataFrame(data['user_keys'])
+    if data.get("user_keys"):
+        df_keys = pd.DataFrame(data["user_keys"])
         st.table(df_keys)
     else:
         st.info("No active API keys found.")
@@ -160,14 +176,14 @@ else:
             if gen_resp.status_code == 200:
                 new_key_data = gen_resp.json()
                 st.warning("SAVE THIS KEY NOW! It will not be shown again.")
-                key_val = new_key_data.get('value', '')
-                hash_val = new_key_data.get('key_hash', '')
+                key_val = new_key_data.get("value", "")
+                hash_val = new_key_data.get("key_hash", "")
                 st.code(f"Key:  {key_val}\nHash: {hash_val}", language="text")
                 if st.button("I've saved my key"):
                     st.rerun()
             else:
                 try:
-                    error_detail = gen_resp.json().get('detail', 'Unknown error')
+                    error_detail = gen_resp.json().get("detail", "Unknown error")
                 except Exception:
                     error_detail = f"Server returned HTML (Status: {gen_resp.status_code}). Check your API URL/Mount point."
                 st.error(f"Login failed: {error_detail}")

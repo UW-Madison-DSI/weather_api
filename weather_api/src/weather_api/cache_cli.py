@@ -42,7 +42,7 @@ def parse_timestamp(value: str) -> datetime:
         except ValueError:
             continue
     raise argparse.ArgumentTypeError(
-        f"Cannot parse timestamp '{value}'. " "Expected format: YYYY-MM-DDTHH, e.g. 2025-07-01T00"
+        f"Cannot parse timestamp '{value}'. Expected format: YYYY-MM-DDTHH, e.g. 2025-07-01T00"
     )
 
 
