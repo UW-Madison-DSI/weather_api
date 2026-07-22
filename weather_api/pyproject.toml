@@ -85,15 +85,23 @@ test = { features = ["test"], solve-group = "default" }
 
 [tool.pixi.feature.test.tasks]
 test = "pytest"
+test-integration = "pytest -m integration"
 ok-to-push = "ruff format src/ && ruff check src/ && pytest"
 
 [tool.pixi.feature.test.dependencies]
 pytest = ">=8.4.0,<9"
 pytest-mock = ">=3.14.1,<4"
 tenacity = ">=9.1.2,<10"
+moto = ">=5.0,<6"
+testcontainers = ">=4,<5"
+minio = ">=7,<8"
 
 [tool.pytest.ini_options]
-testpaths = ["tests/integration", "tests/unit"]
+testpaths = ["tests/integration", "tests/integration_db", "tests/unit"]
+addopts = "-m 'not integration'"
+markers = [
+    "integration: requires Docker (real PostGIS/MinIO via testcontainers)",
+]
 
 [tool.ruff]
 line-length = 100

@@ -18,7 +18,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from weather_api.cache import cache_range
-from weather_api.dask import get_new_or_existing_dask_client
+from weather_api.dask import get_new_or_existing_dask_client, shutdown_dask_client
 from weather_api.hrrr.schema import HRRRVar
 from weather_api.postgis.interface import PostGISRasterInterface
 
@@ -147,7 +147,7 @@ def main() -> None:
         sys.exit(1 if n_failed else 0)
 
     finally:
-        dask_client.close()
+        shutdown_dask_client(dask_client)
 
 
 if __name__ == "__main__":

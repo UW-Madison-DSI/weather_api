@@ -130,6 +130,7 @@ class PostGISRasterInterface:
             ORDER BY s.tp;
         """).format(schema=sql.Identifier(self.schema_name), table=sql.Identifier(self.table_name))
 
+        existing_set: set[datetime] = set()
         with psycopg.connect(self.postgres_connection_string) as conn:
             with conn.cursor() as cur:
                 try:
@@ -138,9 +139,9 @@ class PostGISRasterInterface:
                     ).fetchall()
                     existing_set = {row[0] for row in existing}
                     logger.info(f"check for existing retrieved {existing_set=}")
-                except psycopg.Error:
+                except psycopg.Error as e:
                     conn.rollback()
-                    logging.error("unable to check for existing data with {e}")
+                    logger.error(f"unable to check for existing data with {e}")
 
         return [ts for ts in timestamps if ts not in existing_set]
 
@@ -240,6 +241,7 @@ class PostGISRasterInterface:
             AWS_DEFAULT_REGION=os.environ.get("MYS3_DEFAULT_REGION"),
             AWS_VIRTUAL_HOSTING=os.environ.get("MYS3_VIRTUAL_HOSTING"),
             AWS_BUCKET_NAME=os.environ.get("MYS3_BUCKET_NAME"),
+            AWS_HTTPS=os.environ.get("MYS3_HTTPS", "YES"),
             GDAL_DISABLE_READDIR_ON_OPEN="YES",
         )
         logger.info(

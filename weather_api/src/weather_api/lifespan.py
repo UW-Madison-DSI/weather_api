@@ -9,8 +9,26 @@ from fastapi import FastAPI
 
 from weather_api.auth.database import init_auth_db
 from weather_api.cache import cache_range
+from weather_api.dask import shutdown_dask_client
 
 logger = logging.getLogger(__name__)
+
+
+def compute_refresh_window(
+    now: datetime, fetch_delay_minutes: int, lookback_hours: int
+) -> tuple[datetime, datetime, datetime]:
+    """Compute ``(wake_at, lookback_start, target)`` for the hourly cache refresh.
+
+    - ``wake_at``: ``fetch_delay_minutes`` past the top of the next hour.
+    - ``target``: the just-completed hour (top of the current hour).
+    - ``lookback_start``: start of a ``lookback_hours``-wide window ending at
+      ``target`` (inclusive).
+    """
+    next_hour = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    wake_at = next_hour + timedelta(minutes=fetch_delay_minutes)
+    target = next_hour - timedelta(hours=1)
+    lookback_start = target - timedelta(hours=lookback_hours - 1)
+    return wake_at, lookback_start, target
 
 
 def make_lifespan(postgis, dask_client, s3, queue_listener: QueueListener):
@@ -33,11 +51,10 @@ def make_lifespan(postgis, dask_client, s3, queue_listener: QueueListener):
         async def hourly_cache_refresh():
             while True:
                 now = datetime.now(UTC)
-                next_hour = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
-                wake_at = next_hour + timedelta(minutes=fetch_delay_minutes)
+                wake_at, lookback_start, target = compute_refresh_window(
+                    now, fetch_delay_minutes, lookback_hours
+                )
                 await asyncio.sleep((wake_at - now).total_seconds())
-                target = next_hour - timedelta(hours=1)
-                lookback_start = target - timedelta(hours=lookback_hours - 1)
                 logger.info(
                     f"hourly_cache_refresh: fetching {lookback_start.isoformat()} → {target.isoformat()} ({lookback_hours}h window)"
                 )
@@ -59,6 +76,6 @@ def make_lifespan(postgis, dask_client, s3, queue_listener: QueueListener):
         rollover_task.cancel()
         hourly_task.cancel()
         queue_listener.stop()
-        dask_client.close()
+        shutdown_dask_client(dask_client)
 
     return lifespan
