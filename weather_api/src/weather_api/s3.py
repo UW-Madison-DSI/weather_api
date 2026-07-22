@@ -22,6 +22,12 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+def _endpoint_scheme() -> str:
+    """URL scheme for the S3 endpoint: http:// when MYS3_HTTPS is 'NO' (e.g. a local
+    MinIO), otherwise https://."""
+    return "http://" if os.environ.get("MYS3_HTTPS", "YES").upper() == "NO" else "https://"
+
+
 class S3Interface:
     def __init__(
         self,
@@ -111,7 +117,7 @@ def s3_endpoint_client(
     if not s3_secret:
         s3_secret = os.environ.get("MYS3_SECRET_ACCESS_KEY")
     if not s3_endpoint_url:
-        s3_endpoint_url = "https://" + os.environ.get("MYS3_S3_ENDPOINT")
+        s3_endpoint_url = _endpoint_scheme() + os.environ.get("MYS3_S3_ENDPOINT")
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
@@ -289,7 +295,7 @@ def full_s3_url(file_key: str, for_postgis: bool = False, s3_bucket_name: str | 
         endpoint_url = "/vsis3"
 
     else:
-        endpoint_url = "https://" + endpoint_url
+        endpoint_url = _endpoint_scheme() + endpoint_url
 
     return endpoint_url + "/" + s3_bucket_name + "/" + file_key
 
