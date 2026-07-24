@@ -102,9 +102,7 @@ DPT            2                 0        2
 TOTAL         20                 0       20
 ```
 
-(Verified: caching 10 vars × 2 hours → 20/20 ok. A harmless
-`Error in sys.excepthook:` line may print at shutdown — Dask/atexit noise; the
-exit code and report are still valid.)
+(Verified: caching 10 vars × 2 hours → 20/20 ok.)
 
 ### Reliability machinery (`_cache_single_var`)
 

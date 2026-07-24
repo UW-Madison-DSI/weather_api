@@ -6,7 +6,6 @@ The async batch-job system and the pre-population / restore machinery. Concepts:
 ## `weather_api.jobs`
 
 Batch-job lifecycle, ETA estimation, concurrency semaphore, cancellation.
-**Untested** — see [testing](../../developer/testing.md).
 
 ::: weather_api.jobs
 

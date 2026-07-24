@@ -165,7 +165,6 @@ Day-to-day (create/deactivate/delete keys, promote users) is done in the
 | **API can't reach DB on boot** | DB not healthy yet | Compose waits for the postgis healthcheck; check `docker logs weather_api_postgis_db`. |
 | **State endpoint returns nothing** | States table missing/not reprojected | `SELECT COUNT(*), ST_SRID(geom) FROM cb_2018_us_state_500k GROUP BY 2;` should show 56 rows @ SRID 990099. |
 | **UI shows "API unreachable" / errors on a page** | API down or returning 5xx | The UI surfaces the error and keeps your session (only a real 401/403 logs you out). Check API health/logs. |
-| **`cache_cli` prints `Error in sys.excepthook`** | Harmless Dask/atexit noise at shutdown | Ignore if exit code is 0 and the report printed. |
 | **Disk filling up** | In-DB rasters + S3 growth | Lower `INDB_RETENTION_MONTHS` (more data out-DB) and ensure daily rollover runs; monitor bucket size. |
 
 ### Quick triage commands

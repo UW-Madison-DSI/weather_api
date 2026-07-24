@@ -2,8 +2,8 @@
 
 Uses an in-memory SQLite auth DB (StaticPool → shared across the request and the
 test) injected via `dependency_overrides`, with `get_current_user` overridden to a
-seeded admin. Catalog-stats/coverage (raw psycopg) are covered against real PostGIS
-in the integration suite, not here.
+seeded admin. The raw-psycopg catalog routes (catalog-stats/coverage) and the
+Postgres-only `/batch-jobs/stats` and `/history` are not covered here or elsewhere yet.
 """
 
 from types import SimpleNamespace

@@ -36,8 +36,9 @@ pixi run pre-commit-install    # installs the ruff lint+format git hook
 - Match the surrounding style. Type hints are used pervasively (modern
   `X | None`, `Annotated`, SQLAlchemy `Mapped[...]`) — keep adding them; the
   generated API docs depend on them.
-- Timestamps are **UTC everywhere**. Be careful with datetime handling (it's been
-  a source of bugs historically).
+- Timestamps are **UTC everywhere**. `FlexibleDatetime` (`api/schema.py`) coerces
+  naive strings to UTC; its behavior is pinned by
+  `tests/unit/api/test_flexible_datetime.py`, so keep to UTC if you touch parsing.
 
 > ⚠️ **Linting scope:** pre-commit checks `weather_api/src/`; CI lints **both**
 > `weather_api/src/` and `key_manager_ui/src/`. `postgis_db/` is SQL/shell (no
@@ -47,14 +48,13 @@ pixi run pre-commit-install    # installs the ruff lint+format git hook
 ## Tests
 
 - Add or update tests for anything you change. See [`testing.md`](testing.md) for
-  what exists and the large gaps (jobs, auth, cache, restore, real DB/S3).
-- New tests go under `tests/unit/<area>/` (pure logic, mock I/O) or
-  `tests/integration/` (endpoint-level with the mocked stack).
+  the coverage matrix and the remaining gaps.
+- Tests go under `tests/unit/<area>/` (pure logic, mock I/O), `tests/integration/`
+  (endpoint-level with the mocked stack), or `tests/integration_db/` (real PostGIS +
+  MinIO via testcontainers, marked `integration` — Docker required).
 - Async code is tested by calling `asyncio.run(...)` directly (there is no
   `pytest-asyncio`).
-- If you fix one of the known bugs (e.g. the dead S3 helper, or unenforced key
-  `expiry`), **add a regression test** — several current bugs exist precisely
-  because those paths are untested.
+- When you fix a bug, **add a regression test** that fails without the fix.
 
 ## Documentation
 
@@ -79,7 +79,7 @@ where future maintainers will look.
 - [ ] Ran ruff manually if you touched `key_manager_ui/` or `postgis_db/`.
 - [ ] Added/updated tests (especially if you touched an untested area).
 - [ ] Updated affected `docs/` pages and any relevant `HANDOFF.md` entries.
-- [ ] For behavior you can't unit-test (jobs, DB, S3, caching), **manually
-      verified** against a local `docker compose -f docker-compose-local.yml up`
-      and said so in the PR.
+- [ ] For behavior the suite doesn't cover (the `lifespan` loops, live HRRRZarr
+      fetches), **manually verified** against a local
+      `docker compose -f docker-compose-local.yml up` and said so in the PR.
 - [ ] No secrets committed (`.env` stays local).

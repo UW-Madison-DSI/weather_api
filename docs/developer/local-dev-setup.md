@@ -84,14 +84,16 @@ Defined tasks (`pyproject.toml` → `[tool.pixi.tasks]`):
 | `pixi run format` | `ruff format src/` (auto-fix) |
 | `pixi run format-check` | `ruff format --check src/` (CI-style, no changes) |
 | `pixi run lint-fix` | `ruff check --fix src/` |
-| `pixi run -e test pytest` | run the test suite (uses the `test` environment) |
+| `pixi run -e test pytest` | run the offline test suite (uses the `test` environment) |
+| `pixi run -e test test-integration` | run the Docker integration suite (real PostGIS + MinIO) |
 | `pixi run ok-to-push` | **format + lint + test** — run this before every PR |
 | `pixi run cache -- --start … --end …` | run `cache_cli` on the host |
 | `pixi run restore [--dry-run]` | run `restore_cli` on the host |
 | `pixi run pyclean` | delete `__pycache__`/`.pyc` |
 
 There are **two Pixi environments**: `default` and `test` (adds `pytest`,
-`pytest-mock`, `tenacity`). Both share one solve group.
+`pytest-mock`, `tenacity`, `moto`, `testcontainers`, `minio`). Both share one solve
+group.
 
 ### Running the app on the host (against a containerized DB)
 

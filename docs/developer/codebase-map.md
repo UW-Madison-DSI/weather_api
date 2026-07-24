@@ -49,7 +49,7 @@ Source lives under `weather_api/src/weather_api/`. Entry point is `main.py`.
 
 | Module | Lines | Role |
 |---|---:|---|
-| `s3.py` | 347 | `S3Interface` (boto3) for the **private** bucket: upload a dataset as a GeoTIFF (LZW, `predictor=3`, 128² tiles), download, list. Plus key helpers: `s3_object_name` (`YYYY/MM/DD/HH/VAR_YYYYMMDDHH.tif`), `full_s3_url` (`/vsis3/...` for PostGIS), `sanitize_data_for_serialization`. **Contains dead/latent-bug helpers** — see [`../HANDOFF.md`](../HANDOFF.md#42-small-latent-bugs-documented-not-fixed). |
+| `s3.py` | 347 | `S3Interface` (boto3) for the **private** bucket: upload a dataset as a GeoTIFF (LZW, `predictor=3`, 128² tiles), download, list. Plus key helpers: `s3_object_name` (`YYYY/MM/DD/HH/VAR_YYYYMMDDHH.tif`), `full_s3_url` (`/vsis3/...` for PostGIS), `sanitize_data_for_serialization`. |
 | `postgis/interface.py` | 559 | `PostGISRasterInterface` — the raster catalog gateway. `register_raster` (shells out to `raster2pgsql`, in-DB vs out-DB), `get_missing_timestamps`, `single_raster_data_exists`, `fetch` (dispatches to the three SQL queries), `rollover_to_outdb`, `run_maintenance` (GIST index + `ANALYZE`), and the result→`DataArray` converters incl. `postgis_output_data_filter` (physical-plausibility NaN filtering). Also `ConnectionString`. |
 | `postgis/queries.py` | 87 | The three parameterized SQL templates: `point_query` (`ST_Value`, one float per hour), `bbox_query` and `state_query` (`ST_AsGDALRaster` GeoTIFF bytes, clipped/unioned/reprojected). |
 
@@ -57,7 +57,7 @@ Source lives under `weather_api/src/weather_api/`. Entry point is `main.py`.
 
 | Module | Lines | Role |
 |---|---:|---|
-| `jobs.py` | 366 | The async batch-job system: `count_missing_for_request` (200 vs 202 + parallelism-adjusted work estimate), `create_batch_job`, `estimate_job_seconds` (history-based ETA), `run_batch_job` (semaphore, status transitions, cancellation), `format_result_to_bytes`. BatchJob rows live in the auth DB. **Untested.** |
+| `jobs.py` | 366 | The async batch-job system: `count_missing_for_request` (200 vs 202 + parallelism-adjusted work estimate), `create_batch_job`, `estimate_job_seconds` (history-based ETA), `run_batch_job` (semaphore, status transitions, cancellation), `format_result_to_bytes`. BatchJob rows live in the auth DB. |
 | `cache.py` | 196 | `cache_range` / `_cache_single_var` — the pre-population engine used by the CLI and the hourly refresh. Sequential-per-variable, retry with exponential backoff, and an S3-present/PostGIS-absent "repair pass." Classifies each hour `ok`/`not_in_archive`. |
 | `cache_cli.py` | 154 | `python -m weather_api.cache_cli --start … --end … [--retention-months N] [--max-retries N] [--postgres-host …]`. **No `--in-db` flag** (contrary to the old README). Prints a per-variable report; exits non-zero if any hour was `not_in_archive`. |
 | `restore.py` | 130 | `restore_from_s3` — rebuild the PostGIS catalog by scanning every GeoTIFF in the bucket, parsing `VAR`/timestamp from the key, and re-registering (respecting retention). `parse_s3_key` is the pure, easily-testable core. |

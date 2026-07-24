@@ -171,7 +171,7 @@ service (`env_file: .env`) and by `python-dotenv` in code. Start from
 | Workflow | Trigger | Does |
 |---|---|---|
 | `lint.yml` | push/PR to `main` | `pixi run lint` + `pixi run format-check`, matrix over `weather_api/src` + `key_manager_ui/src` |
-| `test.yml` | push/PR to `main` (+ callable) | `pixi run -e test pytest` (all external services mocked — see [`testing.md`](testing.md)) |
+| `test.yml` | push/PR to `main` (+ callable) | two jobs — an offline `pixi run -e test pytest` (services mocked) and an `integration` job `pixi run -e test test-integration` (real PostGIS + MinIO via testcontainers); see [`testing.md`](testing.md) |
 | `build.yml` | push to `main` (+ manual) | runs tests, then builds & pushes the two GHCR images |
 
 There is **no CD step** in the repo — building the image is automated, but

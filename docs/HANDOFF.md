@@ -36,11 +36,14 @@ in JSON / NetCDF / GeoTIFF, reprojected to the caller's coordinate system.
 - **In-DB vs out-DB storage** with daily rollover, and **restore-from-S3**
   (`restore_cli`) to rebuild the catalog if the DB is lost.
 
-**What is broken or half-built:**
-- **The test suite is thin and mock-heavy.** `jobs.py`, `cache*`, `restore*`,
-  `lifespan`, the admin CRUD routes, and all real database/S3 behavior have **no
-  automated tests** (see `developer/testing.md`). The code *works* when run, but
-  much of it is not *guarded* against regressions.
+**What is less battle-tested:**
+- **A few paths remain unguarded by tests** — the `lifespan` refresh/rollover
+  loops, `cache_range` against the live HRRRZarr archive, the `cache_cli`/
+  `restore_cli` entrypoints, and some admin routes (`/batch-jobs/stats` & history,
+  `catalog-*`, registration/reset). The rest of the risky code — the 202/job
+  lifecycle, PostGIS queries, S3, caching/restore logic, rollover, admin CRUD — is
+  covered by the offline suite plus a Docker `integration` suite (real PostGIS +
+  MinIO). See `developer/testing.md`.
 
 **Why it's on hold (as far as the record shows):** Funding is currently paused on this work.
 
@@ -111,36 +114,41 @@ variables — is machinery in service of those two ideas. See
 
 ## 4. Known issues, tech debt, and fragile spots
 
-### 4.1 The test suite does not protect the risky code
-See `developer/testing.md` for the full matrix. Summary: unit tests cover pure
-functions (schema validation, wind math, filename building, `EPSGBounds`), the
-auth key/session logic (hashing, key generation, session expiry), output
-serialization (JSON/NetCDF and a real GeoTIFF), and the **200 path** (the
-integration tests force the cache-hit branch and mock PostGIS, S3, Dask, and
-HRRRZarr). **No** coverage of: the 202/job lifecycle, `jobs.py`, real PostGIS
-queries, real S3, `cache*`, `restore*`, rollover, the hourly refresh, and the
-admin CRUD routes. Treat any change in those areas as unguarded.
+### 4.1 Test coverage and its remaining gaps
+See `developer/testing.md` for the full matrix. The suite has two layers: an
+**offline layer** (mocks / in-memory SQLite / `moto`) covering the pure functions,
+the auth key/session logic and admin CRUD routes, output serialization, the
+synchronous 200 path, and the `jobs.py` 202 lifecycle at the function level; and a
+Docker-gated **`integration` layer** (testcontainers PostGIS + MinIO) that runs the
+real point/bbox/state SQL, `register_raster`, `fetch`, and the in-DB→out-DB
+rollover over `/vsis3`.
+
+Still **unguarded** — treat changes here as risky: the `lifespan` refresh/rollover
+loops (only the `compute_refresh_window` helper is tested), `cache_range` against
+the live HRRRZarr archive (only its mocked retry/repair/aggregation logic), the
+`cache_cli`/`restore_cli` `main()` entrypoints, the batch-job concurrency
+semaphore, the `/jobs/{id}` and `/jobs/{id}/result` HTTP endpoints, and the
+`/batch-jobs/stats` & `/history`, `catalog-stats`/`catalog-coverage`, and
+registration/reset/email admin routes.
 
 ### 4.2 Operational fragility
-- **`cache_cli` prints a harmless `Error in sys.excepthook:` line at shutdown**
-  (Dask/atexit noise). The exit code is still 0 and the cache report is complete.
-- **Timezone handling was historically error-prone** (a commit specifically
-  reworked `FlexibleDatetime` tz handling). All timestamps are UTC; be careful if
-  you touch datetime parsing.
+- **Datetime parsing has a UTC asymmetry.** All timestamps are UTC.
+  `FlexibleDatetime` (`api/schema.py`) coerces naive strings to UTC but leaves an
+  explicit-offset string's offset intact and a `datetime` input untouched; the
+  behavior is pinned by `tests/unit/api/test_flexible_datetime.py`, so tread
+  carefully if you change datetime parsing.
 
 ---
 
 ## 5. Suggested next steps (concrete, roughly ordered)
 
-1. **Stand up an integration test against a real (throwaway) PostGIS + a mocked
-   or MinIO S3** so the 202 path, `jobs.py`, and the DB queries are exercised.
-   Right now the highest-value code is the least tested.
-2. **Add admin-authorization tests** — the admin CRUD routes in
-   `auth/routes_admin.py` are still untested (key hashing, key/prefix generation,
-   and session expiry are now covered).
-3. **Decide the retention policy on purpose** — `INDB_RETENTION_MONTHS`, rollover
-   cadence, and the hourly-refresh window are currently unexplained defaults;
-   size them against real disk/latency numbers from `catalog-stats`.
+1. **Close the remaining test gaps** — drive the `lifespan` refresh/rollover loops,
+   exercise `cache_range` against a faked HRRRZarr, cover the `cache_cli`/
+   `restore_cli` entrypoints, and add the untested admin routes (`/batch-jobs/stats`
+   & `/history`, `catalog-stats`/`catalog-coverage`, registration/reset/email).
+2. **Decide the retention policy on purpose** — `INDB_RETENTION_MONTHS`, rollover
+   cadence, and the hourly-refresh window are unexplained defaults; size them
+   against real disk/latency numbers from the `/catalog-stats` endpoint.
 
 
 ---
