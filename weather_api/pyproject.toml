@@ -21,7 +21,7 @@ include = ["src/weather_api", "pyproject.toml", "pixi.lock", "README.md", "LICEN
 packages = ["src/weather_api"]
 
 
-[tool.pixi.project]
+[tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["osx-64", "linux-64", "osx-arm64"]
 
