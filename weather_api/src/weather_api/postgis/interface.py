@@ -238,15 +238,21 @@ class PostGISRasterInterface:
         )
         file_name = Path(geotiff_path).name
         custom_env = os.environ.copy()
-        custom_env = dict(
-            AWS_ACCESS_KEY_ID=os.environ.get("MYS3_ACCESS_KEY_ID"),
-            AWS_SECRET_ACCESS_KEY=os.environ.get("MYS3_SECRET_ACCESS_KEY"),
-            AWS_S3_ENDPOINT=os.environ.get("MYS3_S3_ENDPOINT"),
-            AWS_DEFAULT_REGION=os.environ.get("MYS3_DEFAULT_REGION"),
-            AWS_VIRTUAL_HOSTING=os.environ.get("MYS3_VIRTUAL_HOSTING"),
-            AWS_BUCKET_NAME=os.environ.get("MYS3_BUCKET_NAME"),
-            AWS_HTTPS=os.environ.get("MYS3_HTTPS", "YES"),
-            GDAL_DISABLE_READDIR_ON_OPEN="YES",
+        custom_env.update(
+            {
+                key: value
+                for key, value in dict(
+                    AWS_ACCESS_KEY_ID=os.environ.get("MYS3_ACCESS_KEY_ID"),
+                    AWS_SECRET_ACCESS_KEY=os.environ.get("MYS3_SECRET_ACCESS_KEY"),
+                    AWS_S3_ENDPOINT=os.environ.get("MYS3_S3_ENDPOINT"),
+                    AWS_DEFAULT_REGION=os.environ.get("MYS3_DEFAULT_REGION"),
+                    AWS_VIRTUAL_HOSTING=os.environ.get("MYS3_VIRTUAL_HOSTING"),
+                    AWS_BUCKET_NAME=os.environ.get("MYS3_BUCKET_NAME"),
+                    AWS_HTTPS=os.environ.get("MYS3_HTTPS", "YES"),
+                    GDAL_DISABLE_READDIR_ON_OPEN="YES",
+                ).items()
+                if value is not None
+            }
         )
         logger.info(
             f"running raster2pgsql with command: {cmd.split('postgresql')[0]} <connection_string>"
