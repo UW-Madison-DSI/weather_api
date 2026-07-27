@@ -1,5 +1,5 @@
 # Stage 1: Build pixi environment
-FROM ghcr.io/prefix-dev/pixi:0.51.0 AS deps
+FROM ghcr.io/prefix-dev/pixi:0.73.0 AS deps
 WORKDIR /app
 
 # only copy environment files
@@ -12,7 +12,7 @@ RUN mkdir -p src/key_manager_ui && touch src/key_manager_ui/__init__.py
 RUN pixi install
 
 # Stage 2: Application
-FROM ghcr.io/prefix-dev/pixi:0.51.0 AS app
+FROM ghcr.io/prefix-dev/pixi:0.73.0 AS app
 
 RUN apt-get update && apt-get install -y \
     ca-certificates \
