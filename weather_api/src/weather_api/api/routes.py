@@ -1,3 +1,5 @@
+"""The data/job HTTP endpoints and the synchronous-vs-async (200/202) dispatch."""
+
 import logging
 from typing import Annotated, Literal
 

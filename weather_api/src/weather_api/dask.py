@@ -1,3 +1,5 @@
+"""Connect to an existing Dask scheduler, or create a local cluster if none is running."""
+
 import logging
 
 from dask.distributed import Client, LocalCluster, TimeoutError
@@ -54,3 +56,17 @@ def get_new_or_existing_dask_client(
 
     logging.info(f"dask cluster dashboard: {client.dashboard_link}")
     return client
+
+
+def shutdown_dask_client(client: Client) -> None:
+    """Close ``client`` and, if it owns a ``LocalCluster``, shut the cluster down too.
+
+    ``Client(cluster)`` sets ``client.cluster``; the address-connect path leaves it
+    ``None``, so a shared/remote cluster is never torn down. Closing only the client
+    leaves a LocalCluster's nanny/workers/IOLoop to be reaped during interpreter
+    shutdown, which prints the harmless ``Error in sys.excepthook:`` noise.
+    """
+    cluster = getattr(client, "cluster", None)
+    client.close()
+    if cluster is not None:
+        cluster.close()

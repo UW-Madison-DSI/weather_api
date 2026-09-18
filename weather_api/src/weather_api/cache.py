@@ -1,3 +1,7 @@
+"""Pre-population engine: fetch a date range into S3 + PostGIS with retries and an
+S3-present/PostGIS-absent repair pass. Used by ``cache_cli`` and the hourly refresh.
+"""
+
 import asyncio
 import logging
 import os

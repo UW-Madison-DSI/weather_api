@@ -1,3 +1,5 @@
+"""HRRR variable and CONUS-state enums plus per-variable metadata (units, level, S3 root, dependencies)."""
+
 from __future__ import annotations
 
 from enum import StrEnum
@@ -101,7 +103,7 @@ CALCULATED_VAR_DEPENDENT_VARS = {
 
 
 type HRRRLevel = Literal[
-    "surface", "2m_above_ground", "10m_above_ground", "0_04-0_04m_below_surface"
+    "surface", "2m_above_ground", "10m_above_ground", "0.04_0.04m_below_ground"
 ]
 
 

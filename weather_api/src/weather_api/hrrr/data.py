@@ -1,3 +1,7 @@
+"""Async fetch of HRRR variables from the public HRRRZarr archive, and the
+download → S3 → PostGIS caching pipeline. ``fetch_data`` is the sync entry point.
+"""
+
 import asyncio
 import logging
 import os
@@ -337,7 +341,7 @@ def fetch_data(
     postgis: PostGISRasterInterface,
     s3: S3Interface,
     dask_client: Client,
-    export_epsg: int = 4236,
+    export_epsg: int = 4326,
     perf_collector: "RequestPerfCollector | None" = None,
 ) -> xr.DataArray | None:
     """

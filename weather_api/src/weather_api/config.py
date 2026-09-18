@@ -1,3 +1,5 @@
+"""Load application file-path/URL configuration from ``api_config.json``."""
+
 import json
 from pathlib import Path
 

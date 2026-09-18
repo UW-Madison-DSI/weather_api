@@ -18,11 +18,13 @@ class User(Base):
     keys: Mapped[list["APIKey"]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
-    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     updated: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=datetime.now(UTC),
-        onupdate=datetime.now(UTC),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
     sessions: Mapped[list["UserSession"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
@@ -34,7 +36,9 @@ class UserSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     user: Mapped["User"] = relationship(back_populates="sessions")
 
@@ -44,10 +48,12 @@ class APIKey(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     key_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    prefix: Mapped[str] = mapped_column(String(12), default="sk_")
+    prefix: Mapped[str] = mapped_column(String(12))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     owner: Mapped["User"] = relationship(back_populates="keys")
-    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=None, nullable=True)
     last_used: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tier: Mapped[str] = mapped_column(String(64))
@@ -63,7 +69,9 @@ class RegistrationToken(Base):
     email: Mapped[str] = mapped_column(String(255), index=True)
     hashed_password: Mapped[str] = mapped_column(String(255))
     token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -73,7 +81,9 @@ class PasswordResetToken(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), index=True)
     token: Mapped[str] = mapped_column(String(128), unique=True, index=True)
-    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     expires: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -85,7 +95,7 @@ class APIKeyUsageRecord(Base):
         ForeignKey("api_keys.id", ondelete="CASCADE"), nullable=False, index=True
     )
     timestamp: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, index=True, default=datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, index=True, default=lambda: datetime.now(UTC)
     )
     endpoint_type: Mapped[str] = mapped_column(String(16), nullable=False)
     output_format: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -108,7 +118,9 @@ class BatchJob(Base):
         Integer, nullable=True
     )  # effective (parallelism-adjusted) uncached work units
     is_all_vars: Mapped[bool] = mapped_column(Boolean, default=False)  # True when var == ALL
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     estimated_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)

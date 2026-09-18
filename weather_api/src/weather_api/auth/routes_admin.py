@@ -520,11 +520,11 @@ def create_key(
         user_api_key_count = 0
 
     if user.key_count_limit > user_api_key_count:
-        plain, hashed = generate_api_key()
+        plain, hashed, prefix = generate_api_key()
         new_key = APIKey(
             user_id=user.id,
             key_hash=hashed,
-            prefix="sk_",
+            prefix=prefix,
             is_active=True,
             tier="standard",
             key_type="free",

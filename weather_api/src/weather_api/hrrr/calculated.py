@@ -1,3 +1,5 @@
+"""Derived HRRR variables: wind speed (WSPD) and direction (WDIR) from U/V components."""
+
 from datetime import datetime
 
 import numpy as np

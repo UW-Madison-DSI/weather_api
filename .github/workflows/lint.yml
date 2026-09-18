@@ -10,16 +10,20 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [weather_api, key_manager_ui]
     defaults:
       run:
-        working-directory: weather_api
+        working-directory: ${{ matrix.service }}
 
     steps:
       - uses: actions/checkout@v4
-      - uses: prefix-dev/setup-pixi@v0.8.14
+      - uses: prefix-dev/setup-pixi@v0.10.0
         with:
-          pixi-version: v0.51.0
-          manifest-path: weather_api/pyproject.toml
+          pixi-version: v0.73.0
+          manifest-path: ${{ matrix.service }}/pyproject.toml
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
 

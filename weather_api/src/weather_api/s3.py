@@ -1,3 +1,5 @@
+"""Private-bucket S3 client plus GeoTIFF (de)serialization and S3 key/URL helpers."""
+
 import asyncio
 import logging
 import os
@@ -11,7 +13,6 @@ import botocore
 import rioxarray  # noqa: F401 (required for .rio.to_raster GeoTIFF support)
 import xarray as xr
 from botocore.config import Config as BotoCoreConfig
-from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 from rasterio.io import MemoryFile
 
@@ -19,6 +20,12 @@ from weather_api.hrrr.schema import HRRRVar
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+def _endpoint_scheme() -> str:
+    """URL scheme for the S3 endpoint: http:// when MYS3_HTTPS is 'NO' (e.g. a local
+    MinIO), otherwise https://."""
+    return "http://" if os.environ.get("MYS3_HTTPS", "YES").upper() == "NO" else "https://"
 
 
 class S3Interface:
@@ -110,7 +117,7 @@ def s3_endpoint_client(
     if not s3_secret:
         s3_secret = os.environ.get("MYS3_SECRET_ACCESS_KEY")
     if not s3_endpoint_url:
-        s3_endpoint_url = "https://" + os.environ.get("MYS3_S3_ENDPOINT")
+        s3_endpoint_url = _endpoint_scheme() + os.environ.get("MYS3_S3_ENDPOINT")
     session = boto3.Session(
         aws_access_key_id=s3_access_key,
         aws_secret_access_key=s3_secret,
@@ -149,7 +156,7 @@ def upload_dataset_to_s3(
     s3_client: botocore s3 client
     var: inferred from ds attrs, but optional to specify HRRR Var of data being uploaded
     timestamp: inferred from ds attrs, but optional to specify timestamp
-    bucket_name: optionally specified bucket name otherwise uses envrionment variable S3_BUCKET_NAME
+    bucket_name: optionally specified bucket name otherwise uses environment variable MYS3_BUCKET_NAME
     full_url: return full url (https) to uploaded s3 file, default True, else return only object_key
     for_postgis: returned url has "/vsis/" instead of "https://" default True
     """
@@ -211,7 +218,7 @@ def file_from_s3(
 ) -> xr.DataArray | None:
     """fetch data from UW S3"""
     if not bucket_name:
-        bucket_name = os.environ.get("S3_BUCKET_NAME")
+        bucket_name = os.environ.get("MYS3_BUCKET_NAME")
 
     object_name = s3_object_name(var=var, timestamp=timestamp)
     try:
@@ -234,11 +241,8 @@ def s3_object_name(
     var: HRRRVar,
     timestamp: datetime,
 ) -> str:
-    """
-    geotiff_file_path: geotiff file to upload to s3 expect filename format: <var>_<year><month><day><hour>.tif
-    geotiff_datetime: if not supplied will infer from filename
-    geotiff_var: if not supplied will infer from filename
-    """
+    """Build the S3 object key for a variable at a timestamp:
+    <year>/<month>/<day>/<hour>/<var>_<year><month><day><hour>.tif"""
     year = timestamp.year
     month = timestamp.month
     day = timestamp.day
@@ -260,10 +264,10 @@ def s3_object_name_from_filename(
         var = filepath.stem.split("_")[0]
 
     if timestamp:
-        year = timestamp.year
-        month = timestamp.month
-        day = timestamp.day
-        hour = timestamp.hour
+        year = f"{timestamp.year:04d}"
+        month = f"{timestamp.month:02d}"
+        day = f"{timestamp.day:02d}"
+        hour = f"{timestamp.hour:02d}"
 
     else:
         filedate = filepath.stem.split("_")[1]
@@ -272,7 +276,7 @@ def s3_object_name_from_filename(
         day = filedate[6:8]
         hour = filedate[8:10]
 
-    return f"{year}/{month:02d}/{day:02d}/{hour:02d}/{var}_{year}{month:02d}{day:02d}{hour:02d}.tif"
+    return f"{year}/{month}/{day}/{hour}/{var}_{year}{month}{day}{hour}.tif"
 
 
 def full_s3_url(file_key: str, for_postgis: bool = False, s3_bucket_name: str | None = None) -> str:
@@ -291,40 +295,9 @@ def full_s3_url(file_key: str, for_postgis: bool = False, s3_bucket_name: str | 
         endpoint_url = "/vsis3"
 
     else:
-        endpoint_url = "https://" + endpoint_url
+        endpoint_url = _endpoint_scheme() + endpoint_url
 
     return endpoint_url + "/" + s3_bucket_name + "/" + file_key
-
-
-def upload_geotiff_path_to_s3(
-    geotiff_filepath: Path,
-    s3_client: botocore.client.BaseClient,
-    geotiff_datetime: datetime | None = None,
-    geotiff_var: str | None = None,
-    bucket_name: str | None = None,
-) -> str | None:
-    """
-    geotiff_file_path: geotiff file to upload to s3 expect filename format: <var>_<year><month><day><hour>.tif
-    s3_client: s3 client from s3_endpoint_client()
-    geotiff_datetime: if not supplied will infer from filename
-    geotiff_var: if not supplied will infer from filename
-    """
-    if not bucket_name:
-        bucket_name = os.environ.get("S3_BUCKET_NAME")
-
-    object_name = s3_object_name(
-        geotiff_filepath=geotiff_filepath,
-        timestamp=geotiff_datetime,
-        geotiff_var=geotiff_var,
-    )
-
-    try:
-        s3_client.upload_file(str(geotiff_filepath.resolve()), bucket_name, object_name)
-        return object_name
-
-    except ClientError as e:
-        logger.error(e)
-        return None
 
 
 def sanitize_data_for_serialization(ds) -> xr.Dataset:

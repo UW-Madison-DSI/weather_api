@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse
 
 from weather_api.api.routes import protected_router
+from weather_api.api.schema import MAX_TIME_RANGE_DAYS
 from weather_api.auth.routes_admin import key_admin_app
 from weather_api.dependencies import dask_client, postgis, s3
 from weather_api.lifespan import make_lifespan
@@ -19,8 +20,6 @@ LOG_PATH.mkdir(exist_ok=True)
 
 queue_listener = configure_logging(LOG_PATH)
 logger = logging.getLogger(__name__)
-
-_MAX_RANGE_DAYS = int(os.environ.get("MAX_TIME_RANGE_DAYS", "31"))
 
 _API_DESCRIPTION = (
     "API for accessing HRRR (High-Resolution Rapid Refresh) weather model data "
@@ -70,7 +69,7 @@ _API_DESCRIPTION = (
     "# da['time'] = da['time'].astype('datetime64[ns]')\n"
     "```\n\n"
     "## Time Range Limit\n\n"
-    f"All requests are limited to a maximum of **{_MAX_RANGE_DAYS} days** per request "
+    f"All requests are limited to a maximum of **{MAX_TIME_RANGE_DAYS} days** per request "
 )
 
 app = FastAPI(
